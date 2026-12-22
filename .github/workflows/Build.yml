@@ -1,4 +1,4 @@
-name: Build Eureka kernel - clang 18 + SukiSU-Nova + SusFS
+name: Build Eureka kernel - clang 18 + SukiSU-Nova
 
 on:
   workflow_dispatch:
@@ -71,11 +71,11 @@ jobs:
           toolchain/bin/clang --version
           toolchain/bin/ld.lld --version
 
-      - name: Configure SukiSU-Nova (builtin-new, with SUSFS)
+      - name: Configure SukiSU-Nova (builtin-new)
         run: |
           set -euxo pipefail
 
-          # ===== SukiSU-Nova builtin-new =====
+          # SukiSU-Nova builtin-new
           git -C KernelSU fetch --depth 1 \
             origin builtin-new:refs/remotes/origin/builtin-new
           git -C KernelSU checkout -B builtin-new origin/builtin-new
@@ -91,27 +91,11 @@ jobs:
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig \
             || echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
 
-          # ===== Pre-check: SUSFS trong Kconfig =====
-          echo "===== Checking SUSFS support in Kconfig ====="
-          if grep -q 'config KSU_SUSFS' KernelSU/kernel/Kconfig; then
-            echo "✅ SUSFS Kconfig found:"
-            grep -A2 'config KSU_SUSFS' KernelSU/kernel/Kconfig | head -20
-          else
-            echo "❌ SUSFS Kconfig NOT FOUND in this builtin-new version" >&2
-            echo "   -> This SukiSU-Nova revision does not support CONFIG_KSU_SUSFS" >&2
-            exit 1
-          fi
-
-          echo "===== SUSFS sub-options found ====="
-          grep 'config KSU_SUSFS_' KernelSU/kernel/Kconfig || true
-
-          # ===== Pre-check: setresuid hook cho kernel <= 4.17 =====
-          echo "===== Checking setresuid hook in kernel/sys.c ====="
+          # Check setresuid hook cho kernel <= 4.17
           if grep -q 'ksu_handle_setresuid' kernel/sys.c; then
-            echo "✅ ksu_handle_setresuid already present in kernel/sys.c"
+            echo "✅ ksu_handle_setresuid already present"
           else
-            echo "⚠️  ksu_handle_setresuid NOT found — auto-patching kernel/sys.c"
-            # Tìm hàm SYSCALL_DEFINE3(setresuid, ...) và chèn hook ngay sau dấu {
+            echo "⚠️  ksu_handle_setresuid NOT found — auto-patching"
             python3 - <<'PY'
           import re, sys
 
@@ -119,26 +103,28 @@ jobs:
           with open(path, "r") as f:
               src = f.read()
 
-          # Tìm SYSCALL_DEFINE3(setresuid, uid_t, ruid, uid_t, euid, uid_t, suid)
           pattern = re.compile(
               r'(SYSCALL_DEFINE3\s*\(\s*setresuid\s*,[^)]*\)\s*\{)',
               re.MULTILINE
           )
           m = pattern.search(src)
           if not m:
-              print("ERROR: SYSCALL_DEFINE3(setresuid, ...) not found in kernel/sys.c", file=sys.stderr)
+              print("ERROR: SYSCALL_DEFINE3(setresuid, ...) not found", file=sys.stderr)
               sys.exit(1)
 
           hook = """
           #ifdef CONFIG_KSU
+          #pragma GCC diagnostic push
+          #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
               extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
               (void)ksu_handle_setresuid(ruid, euid, suid);
+          #pragma GCC diagnostic pop
           #endif
           """
           new_src = src[:m.end()] + hook + src[m.end():]
           with open(path, "w") as f:
               f.write(new_src)
-          print("✅ Patched kernel/sys.c with ksu_handle_setresuid hook")
+          print("✅ Patched kernel/sys.c")
           PY
             grep -n 'ksu_handle_setresuid' kernel/sys.c
           fi
@@ -161,7 +147,7 @@ jobs:
           export PATH="$PWD/toolchain/bin:$PATH"
 
           test -f AnyKernel3/anykernel.sh \
-            || { echo "AnyKernel3 missing — submodule chưa được kéo?" >&2; exit 1; }
+            || { echo "AnyKernel3 missing" >&2; exit 1; }
 
           case "$TARGET" in
             a10)  DEFCONFIG=exynos7885-a10_defconfig  ;;
@@ -175,6 +161,7 @@ jobs:
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
+          # Cấu hình KSU — KHÔNG bật SUSFS
           if [ "$NO_KSU" = "true" ]; then
             scripts/config --file out/.config \
               -d KSU \
@@ -187,40 +174,29 @@ jobs:
               -e KSU \
               -e KSU_TAMPER_SYSCALL_TABLE \
               -d KSU_HACK_ARM64_BRANCH_LINK \
+              -d KSU_SUSFS \
               -d KPM
-
-            if grep -q 'config KSU_SUSFS' KernelSU/kernel/Kconfig; then
-              scripts/config --file out/.config -e KSU_SUSFS
-              for opt in KSU_SUSFS_SUS_PATH KSU_SUSFS_SUS_MOUNT \
-                         KSU_SUSFS_SUS_KSTAT KSU_SUSFS_SUS_OVERLAYFS \
-                         KSU_SUSFS_TRY_UMOUNT KSU_SUSFS_SPOOF_UNAME; do
-                if grep -q "config $opt" KernelSU/kernel/Kconfig; then
-                  scripts/config --file out/.config -e "$opt"
-                fi
-              done
-              if grep -q 'config KSU_SUSFS_ENABLE_LOG' KernelSU/kernel/Kconfig; then
-                scripts/config --file out/.config -d KSU_SUSFS_ENABLE_LOG
-              fi
-            fi
           fi
 
           make O=out ARCH=arm64 olddefconfig
 
+          # Verify
           if [ "$NO_KSU" != "true" ]; then
             grep -q '^CONFIG_KSU=y$' out/.config \
               || { echo "ERROR: CONFIG_KSU=y not set" >&2; exit 1; }
-
-            if grep -q 'config KSU_SUSFS' KernelSU/kernel/Kconfig; then
-              grep -q '^CONFIG_KSU_SUSFS=y$' out/.config \
-                || { echo "ERROR: CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
-            fi
           fi
 
-          if grep -q '^CONFIG_KPM=y$' out/.config; then
-            echo "ERROR: KPM must remain disabled in this build" >&2
+          if grep -q '^CONFIG_KSU_SUSFS=y$' out/.config; then
+            echo "ERROR: CONFIG_KSU_SUSFS is enabled but SUSFS code is missing!" >&2
             exit 1
           fi
 
+          if grep -q '^CONFIG_KPM=y$' out/.config; then
+            echo "ERROR: KPM must remain disabled" >&2
+            exit 1
+          fi
+
+          # Build
           make -j"$(nproc)" O=out \
             ARCH=arm64 \
             LLVM=1 LLVM_IAS=1 \
@@ -242,7 +218,7 @@ jobs:
           grep '^supported\.versions=' AnyKernel3/anykernel.sh
 
           cd AnyKernel3
-          KSU_SUFFIX=Android-13-17-SusFS
+          KSU_SUFFIX=Android-13-17-SukiSU
           if [ "$NO_KSU" = "true" ]; then KSU_SUFFIX=no-KSU; fi
           zip -r -q "../Eureka_${TARGET}_${KSU_SUFFIX}_Clang18.zip" .
 
@@ -253,8 +229,6 @@ jobs:
           cat out/include/generated/utsrelease.h || true
           echo "===== config summary ====="
           grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
-          echo "===== setresuid hook ====="
-          grep -n 'ksu_handle_setresuid' kernel/sys.c || true
           echo "===== zip ====="
           ls -la Eureka_*.zip || true
 
