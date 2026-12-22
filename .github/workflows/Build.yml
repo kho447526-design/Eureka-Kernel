@@ -91,43 +91,9 @@ jobs:
           grep -q 'drivers/kernelsu/Kconfig' drivers/Kconfig \
             || echo 'source "drivers/kernelsu/Kconfig"' >> drivers/Kconfig
 
-          # Check setresuid hook cho kernel <= 4.17
-          if grep -q 'ksu_handle_setresuid' kernel/sys.c; then
-            echo "✅ ksu_handle_setresuid already present"
-          else
-            echo "⚠️  ksu_handle_setresuid NOT found — auto-patching"
-            python3 - <<'PY'
-          import re, sys
-
-          path = "kernel/sys.c"
-          with open(path, "r") as f:
-              src = f.read()
-
-          pattern = re.compile(
-              r'(SYSCALL_DEFINE3\s*\(\s*setresuid\s*,[^)]*\)\s*\{)',
-              re.MULTILINE
-          )
-          m = pattern.search(src)
-          if not m:
-              print("ERROR: SYSCALL_DEFINE3(setresuid, ...) not found", file=sys.stderr)
-              sys.exit(1)
-
-          hook = """
-          #ifdef CONFIG_KSU
-          #pragma GCC diagnostic push
-          #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
-              extern int ksu_handle_setresuid(uid_t ruid, uid_t euid, uid_t suid);
-              (void)ksu_handle_setresuid(ruid, euid, suid);
-          #pragma GCC diagnostic pop
-          #endif
-          """
-          new_src = src[:m.end()] + hook + src[m.end():]
-          with open(path, "w") as f:
-              f.write(new_src)
-          print("✅ Patched kernel/sys.c")
-          PY
-            grep -n 'ksu_handle_setresuid' kernel/sys.c
-          fi
+          # KHÔNG chèn hook setresuid thủ công
+          # (ksu_handle_setresuid không còn được định nghĩa trong builtin-new)
+          echo "✅ SukiSU-Nova configured (no manual setresuid hook)"
 
       - name: Build the kernel
         env:
@@ -176,6 +142,15 @@ jobs:
               -d KSU_HACK_ARM64_BRANCH_LINK \
               -d KSU_SUSFS \
               -d KPM
+
+            # Bật auto setuid hook nếu có trong Kconfig
+            if grep -q 'config KSU_MANUAL_HOOK_AUTO_SETUID_HOOK' \
+                 KernelSU/kernel/Kconfig 2>/dev/null; then
+              scripts/config --file out/.config -e KSU_MANUAL_HOOK_AUTO_SETUID_HOOK
+              echo "✅ KSU_MANUAL_HOOK_AUTO_SETUID_HOOK enabled"
+            else
+              echo "ℹ️  KSU_MANUAL_HOOK_AUTO_SETUID_HOOK not present in this revision"
+            fi
           fi
 
           make O=out ARCH=arm64 olddefconfig
@@ -228,7 +203,7 @@ jobs:
           echo "===== utsrelease ====="
           cat out/include/generated/utsrelease.h || true
           echo "===== config summary ====="
-          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM|KSU_MANUAL_HOOK_AUTO_SETUID_HOOK)=' out/.config || true
           echo "===== zip ====="
           ls -la Eureka_*.zip || true
 
