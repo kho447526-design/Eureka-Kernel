@@ -64,11 +64,19 @@ jobs:
             build-essential bc flex bison libssl-dev libelf-dev \
             libncurses-dev python3 \
             zip unzip cpio lz4 xz-utils device-tree-compiler git git-lfs
-          # Symlink để Makefile gọi được clang/lld
-          sudo ln -sf /usr/bin/clang-18 /usr/bin/clang
-          sudo ln -sf /usr/bin/clang++-18 /usr/bin/clang++
-          sudo ln -sf /usr/bin/ld.lld-18 /usr/bin/ld.lld
+
+          # Symlink tất cả công cụ LLVM 18 (apt đặt tên có hậu tố -18)
+          for tool in clang clang++ ld.lld llvm-nm llvm-ar llvm-objcopy \
+                      llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
+            if [ -e "/usr/bin/${tool}-18" ]; then
+              sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
+            fi
+          done
+
+          # Verify
           clang --version
+          llvm-nm --version || { echo "llvm-nm vẫn thiếu" >&2; exit 1; }
+          llvm-ar --version || { echo "llvm-ar vẫn thiếu" >&2; exit 1; }
           ld.lld --version
 
       - name: Verify SUSFS files present
