@@ -1,0 +1,159 @@
+name: Copy SUSFS v2.3.0 from Haune35809
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  copy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout target repo
+        uses: actions/checkout@v4
+        with:
+          repository: kho447526-design/Eureka-Kernel
+          ref: R15-Next
+          token: ${{ secrets.GITHUB_TOKEN }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: Clone source repo
+        run: |
+          set -euxo pipefail
+          git clone --depth 1 \
+            https://github.com/Haune35809/Eureka-Kernel.git /tmp/src
+          echo "Source commit: $(git -C /tmp/src rev-parse --short HEAD)"
+
+      - name: Verify source has SUSFS v2.3.0
+        run: |
+          set -euxo pipefail
+          for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
+            test -f "/tmp/src/$f" || { echo "MISSING in source: $f" >&2; exit 1; }
+          done
+          grep -q '#define SUSFS_VERSION "v2\.3\.0"' /tmp/src/include/linux/susfs.h \
+            || { echo "Source SUSFS không phải v2.3.0" >&2; exit 1; }
+          echo "✅ Source has SUSFS v2.3.0"
+
+      - name: Copy SUSFS core files
+        run: |
+          set -euxo pipefail
+          cp /tmp/src/fs/susfs.c                fs/susfs.c
+          cp /tmp/src/include/linux/susfs.h     include/linux/susfs.h
+          cp /tmp/src/include/linux/susfs_def.h include/linux/susfs_def.h
+          echo "✅ Copied 3 core SUSFS files"
+
+          # Đảm bảo fs/Makefile tham chiếu susfs
+          if ! grep -q 'CONFIG_KSU_SUSFS' fs/Makefile; then
+            echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
+          fi
+          # Đảm bảo fs/Kconfig source susfs
+          if [ -f /tmp/src/fs/Kconfig.susfs ]; then
+            cp /tmp/src/fs/Kconfig.susfs fs/Kconfig.susfs
+            grep -q 'Kconfig.susfs' fs/Kconfig \
+              || echo 'source "fs/Kconfig.susfs"' >> fs/Kconfig
+          fi
+
+      - name: Copy SUSFS hook files
+        run: |
+          set -euxo pipefail
+
+          HOOK_FILES=(
+            "fs/namespace.c"
+            "fs/super.c"
+            "fs/readdir.c"
+            "fs/stat.c"
+            "fs/open.c"
+            "fs/namei.c"
+            "fs/proc/task_mmu.c"
+            "fs/proc/base.c"
+            "fs/proc/fd.c"
+            "fs/notify/fdinfo.c"
+            "fs/fuse/dir.c"
+            "fs/fuse/file.c"
+            "fs/fuse/inode.c"
+            "kernel/sys.c"
+            "kernel/ksysfs.c"
+            "kernel/reboot.c"
+            "kernel/utsname.c"
+            "security/selinux/hooks.c"
+            "security/selinux/avc.c"
+            "mm/mmap.c"
+            "mm/util.c"
+            "drivers/input/input.c"
+          )
+
+          COPIED=0
+          for f in "${HOOK_FILES[@]}"; do
+            if [ -f "/tmp/src/$f" ]; then
+              if ! cmp -s "/tmp/src/$f" "$f" 2>/dev/null; then
+                cp "/tmp/src/$f" "$f"
+                echo "Copied: $f"
+                COPIED=$((COPIED+1))
+              fi
+            fi
+          done
+          echo "✅ Copied $COPIED hook files"
+
+      - name: Copy KernelSU/SukiSU Kconfig
+        run: |
+          set -euxo pipefail
+          # Copy Kconfig chứa các config KSU_SUSFS_*
+          if [ -f /tmp/src/KernelSU/kernel/Kconfig ]; then
+            cp /tmp/src/KernelSU/kernel/Kconfig KernelSU/kernel/Kconfig
+            echo "Copied KernelSU/kernel/Kconfig"
+          fi
+          if [ -f /tmp/src/SukiSU-Nova/kernel/Kconfig ]; then
+            mkdir -p SukiSU-Nova/kernel
+            cp /tmp/src/SukiSU-Nova/kernel/Kconfig SukiSU-Nova/kernel/Kconfig
+            echo "Copied SukiSU-Nova/kernel/Kconfig"
+          fi
+
+      - name: Enable KSU + SUSFS in defconfigs
+        run: |
+          set -euxo pipefail
+          for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
+            [ -f "$cfg" ] || continue
+            for opt in \
+              CONFIG_KSU \
+              CONFIG_KSU_SUSFS \
+              CONFIG_KSU_SUSFS_SUS_PATH \
+              CONFIG_KSU_SUSFS_SUS_MOUNT \
+              CONFIG_KSU_SUSFS_SUS_KSTAT \
+              CONFIG_KSU_SUSFS_SPOOF_UNAME \
+              CONFIG_KSU_SUSFS_ENABLE_LOG \
+              CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+              CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+              CONFIG_KSU_SUSFS_OPEN_REDIRECT \
+              CONFIG_KSU_SUSFS_SUS_MAP \
+              CONFIG_KSU_SUSFS_PRIORITY_UID_FILTER; do
+              grep -q "^${opt}=y$" "$cfg" || echo "${opt}=y" >> "$cfg"
+            done
+            echo "Updated $cfg"
+          done
+
+      - name: Commit and push
+        run: |
+          set -euxo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Không có thay đổi để commit"
+            exit 0
+          fi
+          git commit -m "Copy SUSFS v2.3.0 from Haune35809/Eureka-Kernel"
+          git push origin R15-Next
+          echo "✅ Đã push lên R15-Next"
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "=== Recent commits ==="
+          git log --oneline -3 || true
+          echo "=== SUSFS version ==="
+          grep 'SUSFS_VERSION' include/linux/susfs.h 2>/dev/null || true
+          echo "=== a10 defconfig SUSFS ==="
+          grep '^CONFIG_KSU' arch/arm64/configs/exynos7885-a10_defconfig 2>/dev/null | head -20 || true
