@@ -45,7 +45,6 @@ jobs:
           cp /tmp/src/include/linux/susfs_def.h include/linux/susfs_def.h
           echo "✅ Copied 3 core SUSFS files"
 
-          # Đảm bảo fs/Makefile tham chiếu susfs
           if ! grep -q 'CONFIG_KSU_SUSFS' fs/Makefile; then
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
@@ -59,7 +58,6 @@ jobs:
         run: |
           set -euxo pipefail
 
-          # Danh sách đầy đủ các file kernel có hook SUSFS
           HOOK_FILES=(
             "fs/namespace.c"
             "fs/super.c"
@@ -170,13 +168,7 @@ jobs:
             echo "Không có thay đổi để commit"
             exit 0
           fi
-          git commit -m "Copy SUSFS + all hook files from Haune35809/Eureka-Kernel
-
-Includes fix for:
-- security/selinux/hooks.c (selinux_cred/selinux_inode wrappers for 4.4)
-- fs/proc_namespace.c (susfs_sus_mount implementation)
-- fs/internal.h (filename_lookup prototype)
-- All other SUSFS hooks"
+          git commit -m "Copy SUSFS v2.4.0 + all hook files from Haune35809 (fix SELinux, proc_namespace, internal.h)"
           git push origin R15-Next
           echo "✅ Đã push lên R15-Next"
 
