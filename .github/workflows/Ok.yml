@@ -13,13 +13,14 @@ on:
         options:
           - all
           - a10
+          - a30
+          - a10,a30
           - a20
           - a20e
-          - a30
           - a30s
           - a40
         required: true
-        default: a10
+        default: "a10,a30"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.branch }}
@@ -32,12 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: >-
-          ${{ fromJSON(
-                inputs.device == 'all'
-                  && '["a10","a20","a20e","a30","a30s","a40"]'
-                  || format('["{0}"]', inputs.device || 'a10')
-              ) }}
+        target: ${{ fromJSON(format('["{0}"]', replace(inputs.device, ',', '","'))) }}
 
     steps:
       - name: Checkout kernel source from 447523
@@ -86,7 +82,6 @@ jobs:
         run: |
           set -euxo pipefail
 
-          # Comment các dòng gọi priority_uid_filter (không có trong SukiSU Nova commit 5a3ec41)
           if [ -f "KernelSU/kernel/manager/pkg_observer.c" ]; then
             sed -i 's|susfs_parse_priority_app_strings();|/* disabled: susfs_parse_priority_app_strings(); */|g' \
               KernelSU/kernel/manager/pkg_observer.c
@@ -101,12 +96,32 @@ jobs:
             echo "Patched supercall.c"
           fi
 
-          # Kiểm tra đã comment chưa
           grep -q 'disabled: susfs_parse_priority_app_strings' KernelSU/kernel/manager/pkg_observer.c \
             || echo "⚠️ pkg_observer.c chưa patch được"
           grep -q 'disabled: susfs_set_priority_uid_filter' KernelSU/kernel/supercall/supercall.c \
             || echo "⚠️ supercall.c chưa patch được"
           echo "✅ priority_uid_filter calls disabled"
+
+      - name: Set kernel version string
+        run: |
+          set -euxo pipefail
+
+          # Sửa localversion nếu có
+          if [ -f localversion ]; then
+            echo "-NguyenKhanhHau-Android-17" > localversion
+            echo "Updated localversion to: $(cat localversion)"
+          fi
+
+          # Sửa EXTRAVERSION trong Makefile
+          if grep -q '^EXTRAVERSION' Makefile; then
+            sed -i 's|^EXTRAVERSION.*|EXTRAVERSION = -NguyenKhanhHau-Android-17|' Makefile
+            echo "Updated EXTRAVERSION in Makefile"
+          fi
+
+          # Đảm bảo Makefile có LOCALVERSION nếu localversion không tồn tại
+          if [ ! -f localversion ] && ! grep -q '^EXTRAVERSION' Makefile; then
+            echo "⚠️ Không tìm thấy localversion hoặc EXTRAVERSION" >&2
+          fi
 
       - name: Build kernel
         env:
