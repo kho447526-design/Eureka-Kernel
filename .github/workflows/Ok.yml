@@ -33,11 +33,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(
-          inputs.device == 'all' && '["a10","a20","a20e","a30","a30s","a40"]' ||
-          inputs.device == 'a10,a30' && '["a10","a30"]' ||
-          format('["{0}"]', inputs.device)
-        ) }}
+        target: ${{ fromJSON(inputs.device == 'all' && '["a10","a20","a20e","a30","a30s","a40"]' || inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
       - name: Checkout kernel source from 447523
