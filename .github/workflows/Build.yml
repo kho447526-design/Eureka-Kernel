@@ -52,7 +52,6 @@ jobs:
           ref: ${{ inputs.branch }}
           submodules: recursive
           fetch-depth: 1
-          submodules-depth: 1
 
       - name: Install build tools
         run: |
@@ -68,10 +67,12 @@ jobs:
       - name: Get AOSP clang 18 toolchain
         run: |
           set -euxo pipefail
-          git lfs install --local
-          git clone --depth 1 \
-            https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86 \
-            -b clang-r522817 toolchain
+          # Tải trực tiếp tarball clang-r522817 từ AOSP (không dùng git clone)
+          curl -L --retry 3 --retry-delay 5 -o /tmp/clang-r522817.tar.gz \
+            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz"
+          mkdir -p toolchain
+          tar -xzf /tmp/clang-r522817.tar.gz -C toolchain
+          # Kiểm tra clang có chạy được không
           toolchain/bin/clang --version
           toolchain/bin/ld.lld --version
 
