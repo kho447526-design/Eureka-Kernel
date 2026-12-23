@@ -1,4 +1,4 @@
-name: Copy SUSFS + hooks from Haune35809
+name: Copy SUSFS + PSI + hooks from Haune35809
 
 on:
   workflow_dispatch:
@@ -20,12 +20,18 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      - name: Clone source repo
+      - name: Clone source repos
         run: |
           set -euxo pipefail
           git clone --depth 1 \
             https://github.com/Haune35809/Eureka-Kernel.git /tmp/src
-          echo "Source commit: $(git -C /tmp/src rev-parse --short HEAD)"
+          echo "Haune35809 commit: $(git -C /tmp/src rev-parse --short HEAD)"
+          # Clone fallback repo (R24U) để lấy PSI headers nếu Haune thiếu
+          git clone --depth 1 \
+            https://github.com/HyperRamzey/Eureka-Kernel-R24U.git /tmp/fallback || true
+          if [ -d /tmp/fallback ]; then
+            echo "Fallback commit: $(git -C /tmp/fallback rev-parse --short HEAD)"
+          fi
 
       - name: Verify source has SUSFS
         run: |
@@ -54,7 +60,31 @@ jobs:
               || echo 'source "fs/Kconfig.susfs"' >> fs/Kconfig
           fi
 
-      - name: Copy ALL SUSFS hook files from source
+      - name: Copy PSI headers (from Haune or fallback)
+        run: |
+          set -euxo pipefail
+          COPIED=0
+          for f in include/linux/psi.h include/linux/psi_types.h; do
+            if [ -f "/tmp/src/$f" ]; then
+              mkdir -p "$(dirname "$f")"
+              cp "/tmp/src/$f" "$f"
+              echo "Copied from Haune: $f"
+              COPIED=$((COPIED+1))
+            elif [ -d /tmp/fallback ] && [ -f "/tmp/fallback/$f" ]; then
+              mkdir -p "$(dirname "$f")"
+              cp "/tmp/fallback/$f" "$f"
+              echo "Copied from fallback: $f"
+              COPIED=$((COPIED+1))
+            else
+              echo "NOT FOUND in any source: $f"
+            fi
+          done
+          echo "✅ Copied $COPIED PSI file(s)"
+          if [ "$COPIED" -eq 0 ]; then
+            echo "⚠️ Không tìm thấy PSI headers - build có thể fail ở mm/page_alloc.c" >&2
+          fi
+
+      - name: Copy ALL SUSFS + PSI hook files from source
         run: |
           set -euxo pipefail
 
@@ -102,6 +132,7 @@ jobs:
           for f in "${HOOK_FILES[@]}"; do
             if [ -f "/tmp/src/$f" ]; then
               if [ ! -f "$f" ] || ! cmp -s "/tmp/src/$f" "$f" 2>/dev/null; then
+                mkdir -p "$(dirname "$f")"
                 cp "/tmp/src/$f" "$f"
                 echo "Copied: $f"
                 COPIED=$((COPIED+1))
@@ -119,7 +150,7 @@ jobs:
           set -euxo pipefail
           if [ -f /tmp/src/fs/internal.h ]; then
             cp /tmp/src/fs/internal.h fs/internal.h
-            echo "Copied fs/internal.h (with filename_lookup prototype)"
+            echo "Copied fs/internal.h"
           fi
 
       - name: Copy KernelSU/SukiSU Kconfig
@@ -168,7 +199,7 @@ jobs:
             echo "Không có thay đổi để commit"
             exit 0
           fi
-          git commit -m "Copy SUSFS v2.4.0 + all hook files from Haune35809 (fix SELinux, proc_namespace, internal.h)"
+          git commit -m "Copy SUSFS + PSI + all hook files from Haune35809 (fallback R24U)"
           git push origin R15-Next
           echo "✅ Đã push lên R15-Next"
 
@@ -179,5 +210,7 @@ jobs:
           git log --oneline -3 || true
           echo "=== SUSFS version ==="
           grep 'SUSFS_VERSION' include/linux/susfs.h 2>/dev/null || true
+          echo "=== PSI files ==="
+          ls -la include/linux/psi*.h 2>/dev/null || echo "(no PSI headers)"
           echo "=== a10 defconfig SUSFS ==="
           grep '^CONFIG_KSU' arch/arm64/configs/exynos7885-a10_defconfig 2>/dev/null | head -20 || true
