@@ -57,10 +57,10 @@ void dlog_hook_rmdir(struct dentry *, struct path *);
  * namei.c
  */
 extern int user_path_mountpoint_at(int, const char __user *, unsigned int, struct path *);
+extern int filename_lookup(int dfd, struct filename *name, unsigned flags,
+			   struct path *path, struct path *root);
 extern int vfs_path_lookup(struct dentry *, struct vfsmount *,
 			   const char *, unsigned int, struct path *);
-extern int filename_lookup(int dfd, struct filename *name, unsigned flags,
-                           struct path *path, struct path *root);
 
 /*
  * namespace.c
@@ -74,16 +74,11 @@ extern int finish_automount(struct vfsmount *, struct path *);
 extern int sb_prepare_remount_readonly(struct super_block *);
 
 extern void __init mnt_init(void);
-int path_umount(struct path *path, int flags);
 
 extern int __mnt_want_write(struct vfsmount *);
 extern int __mnt_want_write_file(struct file *);
 extern void __mnt_drop_write(struct vfsmount *);
 extern void __mnt_drop_write_file(struct file *);
-
-#ifdef CONFIG_KSU_SUSFS
-int path_umount(struct path *path, int flags);
-#endif
 
 /*
  * fs_struct.c
