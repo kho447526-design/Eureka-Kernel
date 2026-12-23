@@ -53,28 +53,23 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install build tools
+      - name: Install build tools + clang-18
         run: |
           set -euxo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 llvm-18 \
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
             build-essential bc flex bison libssl-dev libelf-dev \
             libncurses-dev python3 \
             zip unzip cpio lz4 xz-utils device-tree-compiler git git-lfs
-
-      - name: Get AOSP clang 18 toolchain
-        run: |
-          set -euxo pipefail
-          # Tải trực tiếp tarball clang-r522817 từ AOSP (không dùng git clone)
-          curl -L --retry 3 --retry-delay 5 -o /tmp/clang-r522817.tar.gz \
-            "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/heads/main/clang-r522817.tar.gz"
-          mkdir -p toolchain
-          tar -xzf /tmp/clang-r522817.tar.gz -C toolchain
-          # Kiểm tra clang có chạy được không
-          toolchain/bin/clang --version
-          toolchain/bin/ld.lld --version
+          # Symlink để Makefile gọi được clang/lld
+          sudo ln -sf /usr/bin/clang-18 /usr/bin/clang
+          sudo ln -sf /usr/bin/clang++-18 /usr/bin/clang++
+          sudo ln -sf /usr/bin/ld.lld-18 /usr/bin/ld.lld
+          clang --version
+          ld.lld --version
 
       - name: Verify SUSFS files present
         if: ${{ !inputs.no_ksu }}
@@ -101,8 +96,6 @@ jobs:
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION=
           export KERNEL_LOCALVERSION_NO_BRANCH=1
-          export LD_LIBRARY_PATH="$PWD/toolchain/lib64:$PWD/toolchain/lib:${LD_LIBRARY_PATH:-}"
-          export PATH="$PWD/toolchain/bin:$PATH"
 
           test -f AnyKernel3/anykernel.sh \
             || { echo "AnyKernel3 missing" >&2; exit 1; }
