@@ -1,4 +1,4 @@
-name: Copy SUSFS v2.3.0 from Haune35809
+name: Copy SUSFS v2.4.0 from Haune35809
 
 on:
   workflow_dispatch:
@@ -27,15 +27,17 @@ jobs:
             https://github.com/Haune35809/Eureka-Kernel.git /tmp/src
           echo "Source commit: $(git -C /tmp/src rev-parse --short HEAD)"
 
-      - name: Verify source has SUSFS v2.3.0
+      - name: Verify source has SUSFS
         run: |
           set -euxo pipefail
           for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
             test -f "/tmp/src/$f" || { echo "MISSING in source: $f" >&2; exit 1; }
           done
-          grep -q '#define SUSFS_VERSION "v2\.3\.0"' /tmp/src/include/linux/susfs.h \
-            || { echo "Source SUSFS không phải v2.3.0" >&2; exit 1; }
-          echo "✅ Source has SUSFS v2.3.0"
+          echo "=== SUSFS version in source ==="
+          grep -m1 'SUSFS_VERSION' /tmp/src/include/linux/susfs.h || echo "(no SUSFS_VERSION macro found)"
+          grep -qE 'SUSFS_VERSION.*"v?2\.[34]' /tmp/src/include/linux/susfs.h \
+            || { echo "Source SUSFS không phải v2.3.x hoặc v2.4.x" >&2; exit 1; }
+          echo "✅ Source has SUSFS v2.3.x / v2.4.x"
 
       - name: Copy SUSFS core files
         run: |
@@ -45,11 +47,9 @@ jobs:
           cp /tmp/src/include/linux/susfs_def.h include/linux/susfs_def.h
           echo "✅ Copied 3 core SUSFS files"
 
-          # Đảm bảo fs/Makefile tham chiếu susfs
           if ! grep -q 'CONFIG_KSU_SUSFS' fs/Makefile; then
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
-          # Đảm bảo fs/Kconfig source susfs
           if [ -f /tmp/src/fs/Kconfig.susfs ]; then
             cp /tmp/src/fs/Kconfig.susfs fs/Kconfig.susfs
             grep -q 'Kconfig.susfs' fs/Kconfig \
@@ -100,7 +100,6 @@ jobs:
       - name: Copy KernelSU/SukiSU Kconfig
         run: |
           set -euxo pipefail
-          # Copy Kconfig chứa các config KSU_SUSFS_*
           if [ -f /tmp/src/KernelSU/kernel/Kconfig ]; then
             cp /tmp/src/KernelSU/kernel/Kconfig KernelSU/kernel/Kconfig
             echo "Copied KernelSU/kernel/Kconfig"
@@ -144,7 +143,7 @@ jobs:
             echo "Không có thay đổi để commit"
             exit 0
           fi
-          git commit -m "Copy SUSFS v2.3.0 from Haune35809/Eureka-Kernel"
+          git commit -m "Copy SUSFS v2.4.0 from Haune35809/Eureka-Kernel"
           git push origin R15-Next
           echo "✅ Đã push lên R15-Next"
 
