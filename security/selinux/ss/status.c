@@ -16,6 +16,10 @@
 #include "avc.h"
 #include "services.h"
 
+#ifdef CONFIG_KSU_SUSFS
+extern bool susfs_is_current_ksu_domain(void);
+#endif // #ifdef CONFIG_KSU_SUSFS
+
 /*
  * The selinux_status_page shall be exposed to userspace applications
  * using mmap interface on /selinux/status.
@@ -35,8 +39,8 @@
  * In most cases, application shall confirm the kernel status is not
  * changed without any system call invocations.
  */
-struct page *selinux_status_page;
-DEFINE_MUTEX(selinux_status_lock);
+static struct page *selinux_status_page;
+static DEFINE_MUTEX(selinux_status_lock);
 
 /*
  * selinux_kernel_status_page
@@ -88,6 +92,15 @@ void selinux_status_update_setenforce(int enforcing)
 	if (selinux_status_page) {
 		status = page_address(selinux_status_page);
 
+#ifdef CONFIG_KSU_SUSFS
+		if (susfs_is_current_ksu_domain()) {
+			smp_wmb();
+			status->enforcing = enforcing;
+			smp_wmb();
+			mutex_unlock(&selinux_status_lock);
+			return;
+		}
+#endif // #ifdef CONFIG_KSU_SUSFS
 		status->sequence++;
 		smp_wmb();
 
@@ -113,6 +126,16 @@ void selinux_status_update_policyload(int seqno)
 	if (selinux_status_page) {
 		status = page_address(selinux_status_page);
 
+#ifdef CONFIG_KSU_SUSFS
+		if (susfs_is_current_ksu_domain()) {
+			smp_wmb();
+			status->policyload = seqno;
+			status->deny_unknown = !security_get_allow_unknown();
+			smp_wmb();
+			mutex_unlock(&selinux_status_lock);
+			return;
+		}
+#endif // #ifdef CONFIG_KSU_SUSFS
 		status->sequence++;
 		smp_wmb();
 
