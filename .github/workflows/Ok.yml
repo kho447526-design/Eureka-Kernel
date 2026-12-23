@@ -106,14 +106,20 @@ jobs:
         run: |
           set -euxo pipefail
 
+          # Chỉ sửa MỘT trong hai để tránh lặp tên phiên bản
           if [ -f localversion ]; then
             echo "-NguyenKhanhHau-Android-17" > localversion
             echo "Updated localversion to: $(cat localversion)"
-          fi
-
-          if grep -q '^EXTRAVERSION' Makefile; then
+            # Đảm bảo EXTRAVERSION trong Makefile không trùng
+            if grep -q '^EXTRAVERSION' Makefile; then
+              sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
+              echo "Reset EXTRAVERSION in Makefile to empty"
+            fi
+          elif grep -q '^EXTRAVERSION' Makefile; then
             sed -i 's|^EXTRAVERSION.*|EXTRAVERSION = -NguyenKhanhHau-Android-17|' Makefile
             echo "Updated EXTRAVERSION in Makefile"
+          else
+            echo "⚠️ Không tìm thấy localversion hoặc EXTRAVERSION" >&2
           fi
 
       - name: Build kernel
