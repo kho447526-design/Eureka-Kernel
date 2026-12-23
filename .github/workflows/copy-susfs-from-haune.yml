@@ -26,7 +26,6 @@ jobs:
           git clone --depth 1 \
             https://github.com/Haune35809/Eureka-Kernel.git /tmp/src
           echo "Haune35809 commit: $(git -C /tmp/src rev-parse --short HEAD)"
-          # Clone fallback repo (R24U) để lấy PSI headers nếu Haune thiếu
           git clone --depth 1 \
             https://github.com/HyperRamzey/Eureka-Kernel-R24U.git /tmp/fallback || true
           if [ -d /tmp/fallback ]; then
@@ -80,9 +79,6 @@ jobs:
             fi
           done
           echo "✅ Copied $COPIED PSI file(s)"
-          if [ "$COPIED" -eq 0 ]; then
-            echo "⚠️ Không tìm thấy PSI headers - build có thể fail ở mm/page_alloc.c" >&2
-          fi
 
       - name: Copy ALL SUSFS + PSI hook files from source
         run: |
@@ -93,6 +89,7 @@ jobs:
             "fs/super.c"
             "fs/readdir.c"
             "fs/stat.c"
+            "fs/statfs.c"
             "fs/open.c"
             "fs/namei.c"
             "fs/proc/task_mmu.c"
@@ -115,6 +112,7 @@ jobs:
             "kernel/kallsyms.c"
             "security/selinux/hooks.c"
             "security/selinux/avc.c"
+            "security/selinux/ss/services.c"
             "security/selinux/include/objsec.h"
             "security/selinux/include/security.h"
             "mm/mmap.c"
@@ -144,6 +142,26 @@ jobs:
             fi
           done
           echo "✅ Copied $COPIED files, skipped $SKIPPED (identical)"
+
+      - name: Copy any file with susfs_ or _wrapper symbols
+        run: |
+          set -euxo pipefail
+          cd /tmp/src
+          FILES=$(grep -rl 'susfs_\|_wrapper' \
+            --include='*.c' --include='*.h' \
+            fs/ kernel/ security/ mm/ include/ drivers/ 2>/dev/null | head -200)
+          cd - >/dev/null
+          COPIED=0
+          for f in $FILES; do
+            if [ -f "/tmp/src/$f" ] && [ -f "$f" ]; then
+              if ! cmp -s "/tmp/src/$f" "$f" 2>/dev/null; then
+                cp "/tmp/src/$f" "$f"
+                echo "Copied extra: $f"
+                COPIED=$((COPIED+1))
+              fi
+            fi
+          done
+          echo "✅ Copied $COPIED extra files with susfs_/_wrapper"
 
       - name: Copy fs/internal.h
         run: |
@@ -199,7 +217,7 @@ jobs:
             echo "Không có thay đổi để commit"
             exit 0
           fi
-          git commit -m "Copy SUSFS + PSI + all hook files from Haune35809 (fallback R24U)"
+          git commit -m "Copy SUSFS + PSI + all hook files from Haune35809 (fix linker symbols)"
           git push origin R15-Next
           echo "✅ Đã push lên R15-Next"
 
@@ -212,5 +230,13 @@ jobs:
           grep 'SUSFS_VERSION' include/linux/susfs.h 2>/dev/null || true
           echo "=== PSI files ==="
           ls -la include/linux/psi*.h 2>/dev/null || echo "(no PSI headers)"
+          echo "=== Check linker symbols ==="
+          for sym in statfs_by_dentry_wrapper calculate_f_flags_wrapper susfs_security_context_to_sid susfs_security_context_to_sid_force; do
+            if grep -rq "$sym" --include='*.c' --include='*.h' fs/ security/ mm/ 2>/dev/null; then
+              echo "✅ found: $sym"
+            else
+              echo "❌ MISSING: $sym"
+            fi
+          done
           echo "=== a10 defconfig SUSFS ==="
           grep '^CONFIG_KSU' arch/arm64/configs/exynos7885-a10_defconfig 2>/dev/null | head -20 || true
