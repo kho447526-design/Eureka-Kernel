@@ -1,4 +1,4 @@
-name: Build Eureka kernel from 447523 (SukiSU Nova + SUSFS v2.3 + AOD fix)
+name: Build Eureka kernel from 447523 (SukiSU Nova + SUSFS v2.3)
 
 on:
   workflow_dispatch:
@@ -121,48 +121,6 @@ jobs:
             echo "⚠️ Không tìm thấy localversion hoặc EXTRAVERSION" >&2
           fi
 
-      - name: Patch AOD brightness flicker
-        run: |
-          set -euxo pipefail
-
-          DSIM_FILE=$(find drivers/video -name 'dsim_drv.c' -o -name 'dsim_panel.c' 2>/dev/null | head -1)
-          echo "DSIM file: $DSIM_FILE"
-
-          if [ -n "$DSIM_FILE" ]; then
-            if ! grep -q 'FIX: AOD brightness flicker' "$DSIM_FILE"; then
-              python3 - "$DSIM_FILE" <<'EOF'
-import sys, re
-
-path = sys.argv[1]
-with open(path, 'r') as f:
-    content = f.read()
-
-# Tìm hàm dsim_panel_set_brightness
-pattern = r'(static\s+void\s+dsim_panel_set_brightness\s*\([^)]*\)\s*\{)'
-match = re.search(pattern, content)
-if match:
-    insert = '''
-    /* FIX: AOD brightness flicker - skip brightness in AOD/LPM mode */
-    if (dsim->state == DSIM_STATE_AOD || dsim->state == DSIM_STATE_LPM) {
-        pr_info("lcd panel: skip brightness %d in AOD/LPM mode\\n", brightness);
-        return;
-    }
-'''
-    content = content[:match.end()] + insert + content[match.end():]
-    with open(path, 'w') as f:
-        f.write(content)
-    print("Patched dsim_panel_set_brightness")
-else:
-    print("Không tìm thấy hàm dsim_panel_set_brightness")
-EOF
-              echo "✅ Patched AOD brightness flicker"
-            else
-              echo "⚠️ Đã patch trước đó"
-            fi
-          else
-            echo "⚠️ Không tìm thấy file dsim_drv.c / dsim_panel.c"
-          fi
-
       - name: Build kernel
         env:
           TARGET: ${{ matrix.target }}
@@ -235,7 +193,7 @@ EOF
           grep '^supported\.versions=' AnyKernel3/anykernel.sh
 
           cd AnyKernel3
-          zip -r -q "../Eureka_${TARGET}_Android13-17_SukiSU_SUSFS_AODfix_Clang18.zip" .
+          zip -r -q "../Eureka_${TARGET}_Android13-17_SukiSU_SUSFS_Clang18.zip" .
 
       - name: Show built kernel version
         if: always()
