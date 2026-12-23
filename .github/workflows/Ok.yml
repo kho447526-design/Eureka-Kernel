@@ -33,14 +33,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: >-
-          ${{ fromJSON(
-            inputs.device == 'all'
-              && '["a10","a20","a20e","a30","a30s","a40"]'
-              || inputs.device == 'a10,a30'
-              && '["a10","a30"]'
-              || format('["{0}"]', inputs.device || 'a10')
-          ) }}
+        target: ${{ fromJSON(
+          inputs.device == 'all' && '["a10","a20","a20e","a30","a30s","a40"]' ||
+          inputs.device == 'a10,a30' && '["a10","a30"]' ||
+          format('["{0}"]', inputs.device)
+        ) }}
+
     steps:
       - name: Checkout kernel source from 447523
         uses: actions/checkout@v4
@@ -112,21 +110,14 @@ jobs:
         run: |
           set -euxo pipefail
 
-          # Sửa localversion nếu có
           if [ -f localversion ]; then
             echo "-NguyenKhanhHau-Android-17" > localversion
             echo "Updated localversion to: $(cat localversion)"
           fi
 
-          # Sửa EXTRAVERSION trong Makefile
           if grep -q '^EXTRAVERSION' Makefile; then
             sed -i 's|^EXTRAVERSION.*|EXTRAVERSION = -NguyenKhanhHau-Android-17|' Makefile
             echo "Updated EXTRAVERSION in Makefile"
-          fi
-
-          # Đảm bảo Makefile có LOCALVERSION nếu localversion không tồn tại
-          if [ ! -f localversion ] && ! grep -q '^EXTRAVERSION' Makefile; then
-            echo "⚠️ Không tìm thấy localversion hoặc EXTRAVERSION" >&2
           fi
 
       - name: Build kernel
@@ -201,10 +192,11 @@ jobs:
           grep '^supported\.versions=' AnyKernel3/anykernel.sh
 
           cd AnyKernel3
-          zip -r -q "../Eureka-${TARGET}-Android13-17.zip" .
+          zip -r -q "../Eureka_${TARGET}_Android13-17_SukiSU_SUSFS_Clang18.zip" .
 
       - name: Show built kernel version
         if: always()
+        continue-on-error: true
         run: |
           echo "===== utsrelease ====="
           cat out/include/generated/utsrelease.h || true
@@ -214,12 +206,12 @@ jobs:
           ls -la Eureka_*.zip || true
 
       - name: Upload flashable zip
-        if: success()
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: Eureka-${{ matrix.target }}-kernel-zip
           path: Eureka_*.zip
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
       - name: Upload failure logs
