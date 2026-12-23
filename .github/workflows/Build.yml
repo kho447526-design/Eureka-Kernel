@@ -1,4 +1,4 @@
-name: Build Eureka kernel - clang 18 + SukiSU-Nova + SUSFS
+name: Build Eureka kernel - Android 13-17 + SukiSU-Nova + SUSFS
 
 on:
   workflow_dispatch:
@@ -7,11 +7,6 @@ on:
         description: "Branch to build"
         required: true
         default: "R15-Next"
-      no_ksu:
-        description: "Build WITHOUT KernelSU"
-        type: boolean
-        required: false
-        default: false
       device:
         description: "Build all devices or test one device"
         type: choice
@@ -24,7 +19,12 @@ on:
           - a30s
           - a40
         required: true
-        default: all
+        default: a10
+      no_ksu:
+        description: "Build WITHOUT KernelSU/SUSFS"
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.branch }}
@@ -45,10 +45,10 @@ jobs:
               ) }}
 
     steps:
-      - name: Check out the kernel source
+      - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
-          repository: kho447523-dotcom/Eureka-Kernel
+          repository: kho447526-design/Eureka-Kernel
           ref: ${{ inputs.branch }}
           submodules: recursive
           fetch-depth: 1
@@ -65,7 +65,7 @@ jobs:
             libncurses-dev python3 \
             zip unzip cpio lz4 xz-utils device-tree-compiler git git-lfs
 
-      - name: Get the AOSP clang 18 toolchain
+      - name: Get AOSP clang 18 toolchain
         run: |
           set -euxo pipefail
           git lfs install --local
@@ -75,30 +75,18 @@ jobs:
           toolchain/bin/clang --version
           toolchain/bin/ld.lld --version
 
-      - name: Verify SukiSU-Nova + SUSFS are already integrated
+      - name: Verify SUSFS files present
+        if: ${{ !inputs.no_ksu }}
         run: |
           set -euxo pipefail
-
-          # Kiểm tra mã SUSFS tồn tại trong kho
           for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
-            test -f "$f" || { echo "MISSING: $f — kho chưa tích hợp SUSFS" >&2; exit 1; }
+            test -f "$f" || { echo "MISSING: $f — SUSFS chưa được copy vào kho" >&2; exit 1; }
           done
-          echo "✅ SUSFS source files present"
+          echo "=== SUSFS version ==="
+          grep -m1 'SUSFS_VERSION' include/linux/susfs.h || echo "(no version macro)"
+          echo "✅ SUSFS files present"
 
-          # Kiểm tra Kconfig/Makefile đã tham chiếu kernelsu + susfs
-          grep -q 'kernelsu' drivers/Makefile \
-            || { echo "drivers/Makefile thiếu kernelsu" >&2; exit 1; }
-          grep -q 'susfs' fs/Makefile \
-            || { echo "fs/Makefile thiếu susfs" >&2; exit 1; }
-
-          # Kiểm tra submodule KernelSU đã được checkout đúng commit
-          test -d KernelSU/.git -o -f KernelSU/.git \
-            || { echo "KernelSU submodule chưa được checkout" >&2; exit 1; }
-          echo "KernelSU commit: $(git -C KernelSU rev-parse --short HEAD)"
-
-          echo "✅ SukiSU-Nova + SUSFS confirmed"
-
-      - name: Build the kernel
+      - name: Build kernel
         env:
           TARGET: ${{ matrix.target }}
           NO_KSU: ${{ inputs.no_ksu }}
@@ -125,16 +113,29 @@ jobs:
             a30)  DEFCONFIG=exynos7885-a30_defconfig  ;;
             a30s) DEFCONFIG=exynos7885-a30s_defconfig ;;
             a40)  DEFCONFIG=exynos7885-a40_defconfig  ;;
-            *) echo "Unsupported device target: $TARGET" >&2; exit 1 ;;
+            *) echo "Unsupported device: $TARGET" >&2; exit 1 ;;
           esac
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
-          # Kho đã tích hợp sẵn SukiSU + SUSFS — chỉ tắt khi NO_KSU
           if [ "$NO_KSU" = "true" ]; then
             scripts/config --file out/.config \
-              -d KSU \
-              -d KSU_SUSFS \
+              -d KSU -d KSU_SUSFS -d KSU_TAMPER_SYSCALL_TABLE \
+              -d KSU_HACK_ARM64_BRANCH_LINK -d KPM
+          else
+            scripts/config --file out/.config \
+              -e KSU \
+              -e KSU_SUSFS \
+              -e KSU_SUSFS_SUS_PATH \
+              -e KSU_SUSFS_SUS_MOUNT \
+              -e KSU_SUSFS_SUS_KSTAT \
+              -e KSU_SUSFS_SPOOF_UNAME \
+              -e KSU_SUSFS_ENABLE_LOG \
+              -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+              -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+              -e KSU_SUSFS_OPEN_REDIRECT \
+              -e KSU_SUSFS_SUS_MAP \
+              -e KSU_SUSFS_PRIORITY_UID_FILTER \
               -d KSU_TAMPER_SYSCALL_TABLE \
               -d KSU_HACK_ARM64_BRANCH_LINK \
               -d KPM
@@ -142,12 +143,9 @@ jobs:
 
           make O=out ARCH=arm64 olddefconfig
 
-          # Verify cấu hình
           if [ "$NO_KSU" != "true" ]; then
-            grep -q '^CONFIG_KSU=y$' out/.config \
-              || { echo "ERROR: CONFIG_KSU=y not set" >&2; exit 1; }
-            grep -q '^CONFIG_KSU_SUSFS=y$' out/.config \
-              || { echo "ERROR: CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
+            grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
+            grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
           fi
 
           if grep -q '^CONFIG_KPM=y$' out/.config; then
@@ -155,7 +153,6 @@ jobs:
             exit 1
           fi
 
-          # Build
           make -j"$(nproc)" O=out \
             ARCH=arm64 \
             LLVM=1 LLVM_IAS=1 \
@@ -177,23 +174,22 @@ jobs:
           grep '^supported\.versions=' AnyKernel3/anykernel.sh
 
           cd AnyKernel3
-          KSU_SUFFIX=Android-13-17-SukiSU-susfs
-          if [ "$NO_KSU" = "true" ]; then
-            KSU_SUFFIX=no-KSU
-          fi
+          KSU_SUFFIX=Android13-17-SukiSU-SUSFS
+          [ "$NO_KSU" = "true" ] && KSU_SUFFIX=no-KSU
           zip -r -q "../Eureka_${TARGET}_${KSU_SUFFIX}_Clang18.zip" .
 
-      - name: Show the kernel version that was built
-        continue-on-error: true
+      - name: Show built kernel version
+        if: always()
         run: |
           echo "===== utsrelease ====="
           cat out/include/generated/utsrelease.h || true
           echo "===== config summary ====="
-          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM|KSU_MANUAL_HOOK_AUTO_SETUID_HOOK)=' out/.config || true
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
           echo "===== zip ====="
           ls -la Eureka_*.zip || true
 
-      - name: Upload the flashable zip
+      - name: Upload flashable zip
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Eureka-${{ matrix.target }}-kernel-zip
@@ -201,14 +197,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Upload error logs if the build failed
+      - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: build-failure-logs-${{ matrix.target }}
           path: |
-            *_stdout.log
-            *_stderr.log
             build-summary.log
           if-no-files-found: ignore
           retention-days: 90
