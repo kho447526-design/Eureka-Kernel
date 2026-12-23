@@ -1,4 +1,4 @@
-name: Copy SUSFS v2.4.0 from Haune35809
+name: Copy SUSFS + hooks from Haune35809
 
 on:
   workflow_dispatch:
@@ -34,10 +34,8 @@ jobs:
             test -f "/tmp/src/$f" || { echo "MISSING in source: $f" >&2; exit 1; }
           done
           echo "=== SUSFS version in source ==="
-          grep -m1 'SUSFS_VERSION' /tmp/src/include/linux/susfs.h || echo "(no SUSFS_VERSION macro found)"
-          grep -qE 'SUSFS_VERSION.*"v?2\.[34]' /tmp/src/include/linux/susfs.h \
-            || { echo "Source SUSFS không phải v2.3.x hoặc v2.4.x" >&2; exit 1; }
-          echo "✅ Source has SUSFS v2.3.x / v2.4.x"
+          grep -m1 'SUSFS_VERSION' /tmp/src/include/linux/susfs.h || echo "(no version macro)"
+          echo "✅ Source has SUSFS files"
 
       - name: Copy SUSFS core files
         run: |
@@ -47,6 +45,7 @@ jobs:
           cp /tmp/src/include/linux/susfs_def.h include/linux/susfs_def.h
           echo "✅ Copied 3 core SUSFS files"
 
+          # Đảm bảo fs/Makefile tham chiếu susfs
           if ! grep -q 'CONFIG_KSU_SUSFS' fs/Makefile; then
             echo 'obj-$(CONFIG_KSU_SUSFS) += susfs.o' >> fs/Makefile
           fi
@@ -56,10 +55,11 @@ jobs:
               || echo 'source "fs/Kconfig.susfs"' >> fs/Kconfig
           fi
 
-      - name: Copy SUSFS hook files
+      - name: Copy ALL SUSFS hook files from source
         run: |
           set -euxo pipefail
 
+          # Danh sách đầy đủ các file kernel có hook SUSFS
           HOOK_FILES=(
             "fs/namespace.c"
             "fs/super.c"
@@ -70,32 +70,59 @@ jobs:
             "fs/proc/task_mmu.c"
             "fs/proc/base.c"
             "fs/proc/fd.c"
+            "fs/proc_namespace.c"
             "fs/notify/fdinfo.c"
             "fs/fuse/dir.c"
             "fs/fuse/file.c"
             "fs/fuse/inode.c"
+            "fs/fs_struct.c"
+            "fs/file.c"
+            "fs/exec.c"
+            "fs/fcntl.c"
             "kernel/sys.c"
             "kernel/ksysfs.c"
             "kernel/reboot.c"
             "kernel/utsname.c"
+            "kernel/utsname_sysctl.c"
+            "kernel/kallsyms.c"
             "security/selinux/hooks.c"
             "security/selinux/avc.c"
+            "security/selinux/include/objsec.h"
+            "security/selinux/include/security.h"
             "mm/mmap.c"
             "mm/util.c"
+            "mm/memory.c"
+            "mm/mremap.c"
+            "mm/page_alloc.c"
             "drivers/input/input.c"
+            "net/socket.c"
+            "init/main.c"
           )
 
           COPIED=0
+          SKIPPED=0
           for f in "${HOOK_FILES[@]}"; do
             if [ -f "/tmp/src/$f" ]; then
-              if ! cmp -s "/tmp/src/$f" "$f" 2>/dev/null; then
+              if [ ! -f "$f" ] || ! cmp -s "/tmp/src/$f" "$f" 2>/dev/null; then
                 cp "/tmp/src/$f" "$f"
                 echo "Copied: $f"
                 COPIED=$((COPIED+1))
+              else
+                SKIPPED=$((SKIPPED+1))
               fi
+            else
+              echo "Not in source (skip): $f"
             fi
           done
-          echo "✅ Copied $COPIED hook files"
+          echo "✅ Copied $COPIED files, skipped $SKIPPED (identical)"
+
+      - name: Copy fs/internal.h
+        run: |
+          set -euxo pipefail
+          if [ -f /tmp/src/fs/internal.h ]; then
+            cp /tmp/src/fs/internal.h fs/internal.h
+            echo "Copied fs/internal.h (with filename_lookup prototype)"
+          fi
 
       - name: Copy KernelSU/SukiSU Kconfig
         run: |
@@ -143,7 +170,13 @@ jobs:
             echo "Không có thay đổi để commit"
             exit 0
           fi
-          git commit -m "Copy SUSFS v2.4.0 from Haune35809/Eureka-Kernel"
+          git commit -m "Copy SUSFS + all hook files from Haune35809/Eureka-Kernel
+
+Includes fix for:
+- security/selinux/hooks.c (selinux_cred/selinux_inode wrappers for 4.4)
+- fs/proc_namespace.c (susfs_sus_mount implementation)
+- fs/internal.h (filename_lookup prototype)
+- All other SUSFS hooks"
           git push origin R15-Next
           echo "✅ Đã push lên R15-Next"
 
