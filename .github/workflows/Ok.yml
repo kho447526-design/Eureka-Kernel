@@ -195,7 +195,7 @@ jobs:
           grep '^supported\.versions=' AnyKernel3/anykernel.sh
 
           cd AnyKernel3
-          zip -r -q "../Eureka_${TARGET}_Android13-17_SukiSU_SUSFS_Clang18.zip" .
+          zip -r -q "../Eureka-${TARGET}-Android13-17.zip" .
 
       - name: Show built kernel version
         if: always()
