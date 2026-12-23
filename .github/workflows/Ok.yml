@@ -106,7 +106,6 @@ jobs:
         run: |
           set -euxo pipefail
 
-          # Chỉ sửa MỘT trong hai để tránh lặp tên phiên bản
           if [ -f localversion ]; then
             echo "-NguyenKhanhHau-Android-17" > localversion
             echo "Updated localversion to: $(cat localversion)"
@@ -119,6 +118,25 @@ jobs:
             echo "Updated EXTRAVERSION in Makefile"
           else
             echo "⚠️ Không tìm thấy localversion hoặc EXTRAVERSION" >&2
+          fi
+
+      - name: Patch AOD brightness flicker
+        run: |
+          set -euxo pipefail
+
+          PANEL_FILE=$(find drivers/video -name 's6d7at0b_a10_lcd_ctrl.c' 2>/dev/null | head -1)
+          echo "Panel file: $PANEL_FILE"
+
+          if [ -n "$PANEL_FILE" ]; then
+            if ! grep -q 'AOD fix: skip brightness when panel not resumed' "$PANEL_FILE"; then
+              # Chỉ set brightness khi panel ở trạng thái RESUMED
+              sed -i 's|\t\tdsim_panel_set_brightness(lcd, 1);|\t\t/* AOD fix: skip brightness when panel not resumed */\n\t\tif (lcd->state == PANEL_STATE_RESUMED)\n\t\t\tdsim_panel_set_brightness(lcd, 1);|' "$PANEL_FILE"
+              echo "Patched AOD brightness flicker"
+            else
+              echo "Đã patch trước đó"
+            fi
+          else
+            echo "⚠️ Không tìm thấy s6d7at0b_a10_lcd_ctrl.c"
           fi
 
       - name: Build kernel
