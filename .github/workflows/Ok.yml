@@ -1,30 +1,13 @@
-name: Build Eureka kernel from 447523 (SukiSU Nova + SUSFS v2.3)
+name: Build Eureka kernel (Stable + SUSFS)
 
 on:
   workflow_dispatch:
     inputs:
-      branch:
-        description: "Branch to build"
-        required: true
-        default: "R15-Next"
       device:
-        description: "Build all devices or test one device"
+        description: "Device"
         type: choice
-        options:
-          - all
-          - a10
-          - a30
-          - a10,a30
-          - a20
-          - a20e
-          - a30s
-          - a40
-        required: true
-        default: "a10,a30"
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ inputs.branch }}
-  cancel-in-progress: false
+        options: [a10, a30, a10,a30]
+        default: a10
 
 jobs:
   build:
@@ -33,18 +16,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.device == 'all' && '["a10","a20","a20e","a30","a30s","a40"]' || inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
+        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
-      - name: Checkout kernel source from 447523
+      - name: Checkout
         uses: actions/checkout@v4
         with:
           repository: kho447523-dotcom/Eureka-Kernel
-          ref: ${{ inputs.branch }}
+          ref: R15-Next
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install build tools + clang-18
+      - name: Install tools + clang-18
         run: |
           set -euxo pipefail
           sudo apt-get update
@@ -53,192 +36,86 @@ jobs:
             gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
             gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
             build-essential bc flex bison libssl-dev libelf-dev \
-            libncurses-dev python3 \
-            zip unzip cpio lz4 xz-utils device-tree-compiler git git-lfs
-
+            libncurses-dev python3 zip unzip cpio lz4 xz-utils \
+            device-tree-compiler git git-lfs
           for tool in clang clang++ ld.lld llvm-nm llvm-ar llvm-objcopy \
                       llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
-            if [ -e "/usr/bin/${tool}-18" ]; then
-              sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
-            fi
+            [ -e "/usr/bin/${tool}-18" ] && sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
           done
 
-          clang --version
-          llvm-nm --version
-          llvm-ar --version
-          ld.lld --version
-
-      - name: Verify SUSFS files present
+      - name: Patch KernelSU priority_uid_filter
         run: |
           set -euxo pipefail
-          for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
-            test -f "$f" || { echo "MISSING: $f — SUSFS chưa có trong kho 447523" >&2; exit 1; }
+          for f in KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
+            [ -f "$f" ] || continue
+            sed -i 's|susfs_parse_priority_app_strings();|/* disabled */|g' "$f"
+            sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled */|g' "$f"
+            sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
-          echo "=== SUSFS version ==="
-          grep -m1 'SUSFS_VERSION' include/linux/susfs.h || echo "(no version macro)"
-          echo "✅ SUSFS files present"
 
-      - name: Patch priority_uid_filter calls in KernelSU
+      - name: Disable volume spam log
         run: |
           set -euxo pipefail
+          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ 2>/dev/null || true)
+          for f in $FILES; do
+            sed -i 's|pr_info("KernelSU: volume_pressed_count.*|/* disabled */|' "$f"
+          done
 
-          if [ -f "KernelSU/kernel/manager/pkg_observer.c" ]; then
-            sed -i 's|susfs_parse_priority_app_strings();|/* disabled: susfs_parse_priority_app_strings(); */|g' \
-              KernelSU/kernel/manager/pkg_observer.c
-            echo "Patched pkg_observer.c"
-          fi
-
-          if [ -f "KernelSU/kernel/supercall/supercall.c" ]; then
-            sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled: case CMD_SUSFS_SET_PRIORITY_UID_FILTER: */|g' \
-              KernelSU/kernel/supercall/supercall.c
-            sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled: susfs_set_priority_uid_filter(arg); */|g' \
-              KernelSU/kernel/supercall/supercall.c
-            echo "Patched supercall.c"
-          fi
-
-          grep -q 'disabled: susfs_parse_priority_app_strings' KernelSU/kernel/manager/pkg_observer.c \
-            || echo "⚠️ pkg_observer.c chưa patch được"
-          grep -q 'disabled: susfs_set_priority_uid_filter' KernelSU/kernel/supercall/supercall.c \
-            || echo "⚠️ supercall.c chưa patch được"
-          echo "✅ priority_uid_filter calls disabled"
-
-      - name: Set kernel version string
+      - name: Set kernel name
         run: |
           set -euxo pipefail
+          [ -f localversion ] && echo "-NguyenKhanhHau-Android-17" > localversion
 
-          if [ -f localversion ]; then
-            echo "-NguyenKhanhHau-Android-17" > localversion
-            echo "Updated localversion to: $(cat localversion)"
-            if grep -q '^EXTRAVERSION' Makefile; then
-              sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
-              echo "Reset EXTRAVERSION in Makefile to empty"
-            fi
-          elif grep -q '^EXTRAVERSION' Makefile; then
-            sed -i 's|^EXTRAVERSION.*|EXTRAVERSION = -NguyenKhanhHau-Android-17|' Makefile
-            echo "Updated EXTRAVERSION in Makefile"
-          else
-            echo "⚠️ Không tìm thấy localversion hoặc EXTRAVERSION" >&2
-          fi
-
-      - name: Patch AOD brightness flicker
-        run: |
-          set -euxo pipefail
-
-          PANEL_FILE=$(find drivers/video -name 's6d7at0b_a10_lcd_ctrl.c' 2>/dev/null | head -1)
-          echo "Panel file: $PANEL_FILE"
-
-          if [ -n "$PANEL_FILE" ]; then
-            if ! grep -q 'AOD fix: skip brightness when panel not resumed' "$PANEL_FILE"; then
-              # Chỉ set brightness khi panel ở trạng thái RESUMED
-              sed -i 's|\t\tdsim_panel_set_brightness(lcd, 1);|\t\t/* AOD fix: skip brightness when panel not resumed */\n\t\tif (lcd->state == PANEL_STATE_RESUMED)\n\t\t\tdsim_panel_set_brightness(lcd, 1);|' "$PANEL_FILE"
-              echo "Patched AOD brightness flicker"
-            else
-              echo "Đã patch trước đó"
-            fi
-          else
-            echo "⚠️ Không tìm thấy s6d7at0b_a10_lcd_ctrl.c"
-          fi
-
-      - name: Build kernel
+      - name: Build
         env:
           TARGET: ${{ matrix.target }}
         run: |
           set -euxo pipefail
-
           export ARCH=arm64
           export CROSS_COMPILE=aarch64-linux-gnu-
           export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
           export KBUILD_BUILD_USER=Eureka
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION=
-          export KERNEL_LOCALVERSION_NO_BRANCH=1
-
-          test -f AnyKernel3/anykernel.sh \
-            || { echo "AnyKernel3 missing" >&2; exit 1; }
-
           case "$TARGET" in
-            a10)  DEFCONFIG=exynos7885-a10_defconfig  ;;
-            a20)  DEFCONFIG=exynos7885-a20_defconfig  ;;
-            a20e) DEFCONFIG=exynos7885-a20e_defconfig ;;
-            a30)  DEFCONFIG=exynos7885-a30_defconfig  ;;
-            a30s) DEFCONFIG=exynos7885-a30s_defconfig ;;
-            a40)  DEFCONFIG=exynos7885-a40_defconfig  ;;
-            *) echo "Unsupported device: $TARGET" >&2; exit 1 ;;
+            a10) DEFCONFIG=exynos7885-a10_defconfig ;;
+            a30) DEFCONFIG=exynos7885-a30_defconfig ;;
           esac
-
           make O=out ARCH=arm64 "$DEFCONFIG"
-
           scripts/config --file out/.config \
-            -e KSU \
-            -e KSU_SUSFS \
-            -e KSU_SUSFS_SUS_PATH \
-            -e KSU_SUSFS_SUS_MOUNT \
-            -e KSU_SUSFS_SUS_KSTAT \
-            -e KSU_SUSFS_SPOOF_UNAME \
-            -e KSU_SUSFS_ENABLE_LOG \
-            -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
-            -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-            -e KSU_SUSFS_OPEN_REDIRECT \
-            -e KSU_SUSFS_SUS_MAP \
+            -e KSU -e KSU_SUSFS \
+            -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
+            -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_ENABLE_LOG \
+            -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS -e KSU_SUSFS_SUS_MAP \
             -d KSU_SUSFS_PRIORITY_UID_FILTER \
+            -d KSU_SUSFS_SUS_MOUNT \
+            -d KSU_SUSFS_OPEN_REDIRECT \
+            -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -d KSU_TAMPER_SYSCALL_TABLE \
-            -d KSU_HACK_ARM64_BRANCH_LINK \
-            -d KPM
-
+            -d KSU_HACK_ARM64_BRANCH_LINK -d KPM \
+            -e CC_OPTIMIZE_FOR_PERFORMANCE \
+            -d CC_OPTIMIZE_FOR_SIZE \
+            -d LTO_CLANG \
+            -d DEBUG_KERNEL -d KASAN
           make O=out ARCH=arm64 olddefconfig
-
-          grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
-          grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
-
-          make -j"$(nproc)" O=out \
-            ARCH=arm64 \
-            LLVM=1 LLVM_IAS=1 \
+          grep -q '^CONFIG_KSU=y$' out/.config
+          grep -q '^CONFIG_KSU_SUSFS=y$' out/.config
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            Image dtbo.img dtb.img 2>&1 | tee build-summary.log
-
-          test -f out/arch/arm64/boot/Image
-          test -f out/arch/arm64/boot/dtbo.img
-          test -f out/arch/arm64/boot/dtb.img
-
-          cp out/arch/arm64/boot/Image    AnyKernel3/Image
-          cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
-          cp out/arch/arm64/boot/dtb.img  AnyKernel3/dtb.img
-
-          sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' \
-            AnyKernel3/anykernel.sh
-          grep '^supported\.versions=' AnyKernel3/anykernel.sh
-
+            Image dtbo.img dtb.img 2>&1 | tee build.log
+          cp out/arch/arm64/boot/Image AnyKernel3/
+          cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+          cp out/arch/arm64/boot/dtb.img AnyKernel3/
+          sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r -q "../Eureka_${TARGET}_Android13-17_SukiSU_SUSFS_Clang18.zip" .
+          zip -r -q "../Eureka_${TARGET}_Stable_SUSFS.zip" .
 
-      - name: Show built kernel version
-        if: always()
-        continue-on-error: true
-        run: |
-          echo "===== utsrelease ====="
-          cat out/include/generated/utsrelease.h || true
-          echo "===== config summary ====="
-          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
-          echo "===== zip ====="
-          ls -la Eureka_*.zip || true
-
-      - name: Upload flashable zip
+      - name: Upload
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-${{ matrix.target }}-kernel-zip
+          name: Eureka-${{ matrix.target }}
           path: Eureka_*.zip
           if-no-files-found: warn
-          retention-days: 30
-
-      - name: Upload failure logs
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: build-failure-logs-${{ matrix.target }}
-          path: |
-            build-summary.log
-          if-no-files-found: ignore
-          retention-days: 90
