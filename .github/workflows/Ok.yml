@@ -6,8 +6,16 @@ on:
       device:
         description: "Device"
         type: choice
-        options: [a10, a30, a10,a30]
+        options:
+          - a10
+          - a30
+          - a10,a30
+        required: true
         default: a10
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -19,7 +27,7 @@ jobs:
         target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
-      - name: Checkout
+      - name: Checkout kernel source from 447523
         uses: actions/checkout@v4
         with:
           repository: kho447523-dotcom/Eureka-Kernel
@@ -42,6 +50,7 @@ jobs:
                       llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
             [ -e "/usr/bin/${tool}-18" ] && sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
           done
+          clang --version
 
       - name: Patch KernelSU priority_uid_filter
         run: |
@@ -53,20 +62,37 @@ jobs:
             sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
 
-      - name: Disable volume spam log
+      - name: Disable volume key spam log
         run: |
           set -euxo pipefail
           FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ 2>/dev/null || true)
+          echo "Volume key files: $FILES"
           for f in $FILES; do
             sed -i 's|pr_info("KernelSU: volume_pressed_count.*|/* disabled */|' "$f"
+            echo "Patched: $f"
           done
 
-      - name: Set kernel name
+      - name: Set clean kernel version
         run: |
           set -euxo pipefail
-          [ -f localversion ] && echo "-NguyenKhanhHau-Android-17" > localversion
 
-      - name: Build
+          # 1. Xóa CONFIG_LOCALVERSION trong tất cả defconfig
+          for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
+            [ -f "$cfg" ] || continue
+            sed -i 's|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=""|' "$cfg"
+            sed -i 's|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|' "$cfg"
+          done
+
+          # 2. Xóa EXTRAVERSION trong Makefile
+          if grep -q '^EXTRAVERSION' Makefile; then
+            sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
+          fi
+
+          # 3. Chỉ ghi tên mới vào localversion (một nơi duy nhất)
+          echo "-NguyenKhanhHau-Android-17" > localversion
+          echo "localversion: $(cat localversion)"
+
+      - name: Build kernel
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -77,11 +103,16 @@ jobs:
           export KBUILD_BUILD_USER=Eureka
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION=
+          export KERNEL_LOCALVERSION_NO_BRANCH=1
+
           case "$TARGET" in
             a10) DEFCONFIG=exynos7885-a10_defconfig ;;
             a30) DEFCONFIG=exynos7885-a30_defconfig ;;
+            *) echo "Unsupported device: $TARGET" >&2; exit 1 ;;
           esac
+
           make O=out ARCH=arm64 "$DEFCONFIG"
+
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
@@ -97,14 +128,18 @@ jobs:
             -d CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN
+
           make O=out ARCH=arm64 olddefconfig
-          grep -q '^CONFIG_KSU=y$' out/.config
-          grep -q '^CONFIG_KSU_SUSFS=y$' out/.config
+
+          grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
+          grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
+
           make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             Image dtbo.img dtb.img 2>&1 | tee build.log
+
           cp out/arch/arm64/boot/Image AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
@@ -112,10 +147,27 @@ jobs:
           cd AnyKernel3
           zip -r -q "../Eureka_${TARGET}_Stable_SUSFS.zip" .
 
-      - name: Upload
+      - name: Show kernel version
+        if: always()
+        continue-on-error: true
+        run: |
+          echo "===== utsrelease ====="
+          cat out/include/generated/utsrelease.h || true
+          echo "===== config ====="
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
+
+      - name: Upload zip
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-${{ matrix.target }}
+          name: Eureka-${{ matrix.target }}-Stable-SUSFS
           path: Eureka_*.zip
           if-no-files-found: warn
+
+      - name: Upload failure logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs-${{ matrix.target }}
+          path: build.log
+          if-no-files-found: ignore
