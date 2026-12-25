@@ -1,4 +1,4 @@
-name: Build Eureka kernel (Stable + SUSFS)
+name: Build Eureka kernel (Stable + SUSFS + Battery fix)
 
 on:
   workflow_dispatch:
@@ -62,33 +62,44 @@ jobs:
             sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
 
-      - name: Disable volume key spam log
+      - name: Disable volume key polling (battery fix)
         run: |
           set -euxo pipefail
           FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ 2>/dev/null || true)
-          echo "Volume key files: $FILES"
+          echo "Files: $FILES"
           for f in $FILES; do
             sed -i 's|pr_info("KernelSU: volume_pressed_count.*|/* disabled */|' "$f"
+            sed -i 's|pr_info("volume_pressed_count.*|/* disabled */|' "$f"
+            sed -i 's|^static void volume_pressed_count|static void __maybe_unused volume_pressed_count|' "$f"
+            sed -i 's|kthread_run(volume_key|/* disabled */ kthread_run(volume_key|' "$f"
+            sed -i 's|mod_timer(&volume_key|/* disabled */ mod_timer(\&volume_key|' "$f"
             echo "Patched: $f"
+          done
+
+      - name: Tune CPU governor for battery
+        run: |
+          set -euxo pipefail
+          for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
+            [ -f "$cfg" ] || continue
+            sed -i 's|^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y|# CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE is not set|' "$cfg"
+            grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' "$cfg" \
+              || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' >> "$cfg"
+            grep -q '^# CONFIG_INPUT_BOOSTER is not set' "$cfg" \
+              || echo '# CONFIG_INPUT_BOOSTER is not set' >> "$cfg"
+            echo "Tuned: $cfg"
           done
 
       - name: Set clean kernel version
         run: |
           set -euxo pipefail
-
-          # 1. Xóa CONFIG_LOCALVERSION trong tất cả defconfig
           for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
             [ -f "$cfg" ] || continue
             sed -i 's|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=""|' "$cfg"
             sed -i 's|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|' "$cfg"
           done
-
-          # 2. Xóa EXTRAVERSION trong Makefile
           if grep -q '^EXTRAVERSION' Makefile; then
             sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
           fi
-
-          # 3. Chỉ ghi tên mới vào localversion (một nơi duy nhất)
           echo "-NguyenKhanhHau-Android-17" > localversion
           echo "localversion: $(cat localversion)"
 
@@ -116,8 +127,9 @@ jobs:
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
-            -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_ENABLE_LOG \
-            -e KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS -e KSU_SUSFS_SUS_MAP \
+            -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_SUS_MAP \
+            -d KSU_SUSFS_ENABLE_LOG \
+            -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             -d KSU_SUSFS_PRIORITY_UID_FILTER \
             -d KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_OPEN_REDIRECT \
@@ -127,7 +139,7 @@ jobs:
             -e CC_OPTIMIZE_FOR_PERFORMANCE \
             -d CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
-            -d DEBUG_KERNEL -d KASAN
+            -d DEBUG_KERNEL -d KASAN -d FTRACE
 
           make O=out ARCH=arm64 olddefconfig
 
@@ -145,7 +157,7 @@ jobs:
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r -q "../Eureka_${TARGET}_Stable_SUSFS.zip" .
+          zip -r -q "../Eureka_${TARGET}_Stable_SUSFS_BatteryFix.zip" .
 
       - name: Show kernel version
         if: always()
