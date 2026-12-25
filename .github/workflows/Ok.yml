@@ -62,17 +62,16 @@ jobs:
             sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
 
-      - name: Disable volume key polling (battery fix)
+      - name: Disable volume key spam log
         run: |
           set -euxo pipefail
-          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ 2>/dev/null || true)
+          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ KernelSU/ 2>/dev/null || true)
           echo "Files: $FILES"
           for f in $FILES; do
-            sed -i 's|pr_info("KernelSU: volume_pressed_count.*|/* disabled */|' "$f"
-            sed -i 's|pr_info("volume_pressed_count.*|/* disabled */|' "$f"
-            sed -i 's|^static void volume_pressed_count|static void __maybe_unused volume_pressed_count|' "$f"
-            sed -i 's|kthread_run(volume_key|/* disabled */ kthread_run(volume_key|' "$f"
-            sed -i 's|mod_timer(&volume_key|/* disabled */ mod_timer(\&volume_key|' "$f"
+            # Xóa mọi dòng log chứa volume_pressed_count
+            sed -i '/pr_info.*volume_pressed_count/d' "$f"
+            sed -i '/ksu_pr_info.*volume_pressed_count/d' "$f"
+            sed -i '/pr_info.*vol_up.*vol_down/d' "$f"
             echo "Patched: $f"
           done
 
@@ -82,10 +81,11 @@ jobs:
           for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
             [ -f "$cfg" ] || continue
             sed -i 's|^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y|# CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE is not set|' "$cfg"
+            sed -i 's|^CONFIG_INPUT_BOOSTER=y|# CONFIG_INPUT_BOOSTER is not set|' "$cfg"
             grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' "$cfg" \
               || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' >> "$cfg"
-            grep -q '^# CONFIG_INPUT_BOOSTER is not set' "$cfg" \
-              || echo '# CONFIG_INPUT_BOOSTER is not set' >> "$cfg"
+            grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y' "$cfg" \
+              || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y' >> "$cfg"
             echo "Tuned: $cfg"
           done
 
