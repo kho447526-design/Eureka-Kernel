@@ -110,6 +110,18 @@ jobs:
             fi
           done
 
+      - name: Patch DTBO sources to disable dm-verity
+        run: |
+          set -euxo pipefail
+          DTBO_FILES=$(find arch/arm64/boot/dts/exynos/dtbo/ -name 'exynos7884B-a10_*.dtbo' -o -name 'exynos7884B-a30_*.dtbo' 2>/dev/null || true)
+          echo "DTBO files: $DTBO_FILES"
+          for f in $DTBO_FILES; do
+            dtc -I dtb -O dts "$f" -o /tmp/dtbo.dts 2>/dev/null || { echo "skip: $f"; continue; }
+            sed -i '/firmware {/,/};/d' /tmp/dtbo.dts
+            dtc -I dts -O dtb /tmp/dtbo.dts -o "$f"
+            echo "Patched: $f"
+          done
+
       - name: Build kernel
         env:
           TARGET: ${{ matrix.target }}
@@ -166,21 +178,6 @@ jobs:
           cd AnyKernel3
           zip -r -q "../Eureka_${TARGET}_R15Next_Android13-17_SukiSU_SUSFS_Clang18.zip" .
 
-      - name: Patch DTBO to disable dm-verity
-        run: |
-          set -euxo pipefail
-          # Patch DTBO tổng hợp: decompile → xóa firmware node → recompile
-          if [ -f out/arch/arm64/boot/dtbo.img ]; then
-            dtc -I dtb -O dts out/arch/arm64/boot/dtbo.img -o $PREFIX/tmp/dtbo.dts 2>/dev/null || true
-            if [ -f $PREFIX/tmp/dtbo.dts ]; then
-              sed -i '/firmware {/,/};/d' $PREFIX/tmp/dtbo.dts
-              dtc -I dts -O dtb $PREFIX/tmp/dtbo.dts -o out/arch/arm64/boot/dtbo.img
-              echo "Patched DTBO (firmware node removed)"
-            else
-              echo "⚠️ Không parse được DTBO tổng hợp"
-            fi
-          fi
-
       - name: Show kernel version
         if: always()
         continue-on-error: true
@@ -189,8 +186,6 @@ jobs:
           cat out/include/generated/utsrelease.h || true
           echo "===== config ====="
           grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
-          echo "===== veritymode ====="
-          grep -i verity /proc/cmdline 2>/dev/null || echo "(không có)"
 
       - name: Upload zip
         if: always()
