@@ -1,4 +1,4 @@
-name: Build Eureka kernel R15-Next (Stable + SUSFS + Battery fix + DTBO patch)
+name: Build Eureka kernel R15-Next (Stable + SUSFS + 2GB RAM GSI Fix)
 
 on:
   workflow_dispatch:
@@ -74,19 +74,6 @@ jobs:
             echo "Patched: $f"
           done
 
-      - name: Tune CPU governor for battery
-        run: |
-          set -euxo pipefail
-          for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
-            [ -f "$cfg" ] || continue
-            sed -i 's|^CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE=y|# CONFIG_CPU_FREQ_DEFAULT_GOV_PERFORMANCE is not set|' "$cfg"
-            sed -i 's|^CONFIG_INPUT_BOOSTER=y|# CONFIG_INPUT_BOOSTER is not set|' "$cfg"
-            grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' "$cfg" \
-              || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' >> "$cfg"
-            grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y' "$cfg" \
-              || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y' >> "$cfg"
-          done
-
       - name: Set clean kernel version
         run: |
           set -euxo pipefail
@@ -99,53 +86,6 @@ jobs:
             sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
           fi
           echo "-NguyenKhanhHau-Android-17" > localversion
-
-      - name: Patch AOD brightness flicker
-        run: |
-          set -euxo pipefail
-          for f in $(find drivers/video -name 's6d7at0b_*_lcd_ctrl.c' 2>/dev/null); do
-            echo "Patching AOD: $f"
-            if ! grep -q 'AOD fix: skip brightness when panel not resumed' "$f"; then
-              sed -i 's|\t\tdsim_panel_set_brightness(lcd, 1);|\t\t/* AOD fix: skip brightness when panel not resumed */\n\t\tif (lcd->state == PANEL_STATE_RESUMED)\n\t\t\tdsim_panel_set_brightness(lcd, 1);|' "$f"
-            fi
-          done
-
-      - name: Find and patch firmware node in DTBO sources
-        run: |
-          set -euxo pipefail
-          python3 -c '
-          import glob, re
-
-          for path in glob.glob("arch/arm64/boot/dts/exynos/**/*.dts*", recursive=True):
-              with open(path, "r") as f:
-                  content = f.read()
-
-              pattern = re.compile(r"\bfirmware\s*\{")
-              match = pattern.search(content)
-              if not match:
-                  continue
-
-              print(f"Patching: {path}")
-              while match:
-                  start = match.start()
-                  brace_count = 0
-                  end = start
-                  for i in range(match.end() - 1, len(content)):
-                      if content[i] == "{":
-                          brace_count += 1
-                      elif content[i] == "}":
-                          brace_count -= 1
-                          if brace_count == 0:
-                              end = i + 1
-                              if end < len(content) and content[end] == ";":
-                                  end += 1
-                              break
-                  content = content[:start] + content[end:]
-                  match = pattern.search(content)
-
-              with open(path, "w") as f:
-                  f.write(content)
-          '
 
       - name: Build kernel
         env:
@@ -177,8 +117,11 @@ jobs:
             -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -d KSU_TAMPER_SYSCALL_TABLE \
             -d KSU_HACK_ARM64_BRANCH_LINK -d KPM \
-            -e CC_OPTIMIZE_FOR_PERFORMANCE \
-            -d CC_OPTIMIZE_FOR_SIZE \
+            -e ZRAM -e ZSMALLOC -e SWAP \
+            -e CRYPTO_LZ4 -e CRYPTO_ZSTD \
+            -d SLUB_DEBUG -d DEBUG_FS \
+            -d CC_OPTIMIZE_FOR_PERFORMANCE \
+            -e CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN -d FTRACE
           make O=out ARCH=arm64 olddefconfig
