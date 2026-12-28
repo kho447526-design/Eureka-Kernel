@@ -1,4 +1,4 @@
-name: Build Eureka kernel (Stable + SUSFS + Battery fix)
+name: Build Eureka kernel R15-Next (Stable + SUSFS + Battery fix + DTBO patch)
 
 on:
   workflow_dispatch:
@@ -35,7 +35,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install tools + clang-18
+      - name: Install tools + clang-18 + dtc
         run: |
           set -euxo pipefail
           sudo apt-get update
@@ -51,6 +51,7 @@ jobs:
             [ -e "/usr/bin/${tool}-18" ] && sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
           done
           clang --version
+          dtc --version
 
       - name: Patch KernelSU priority_uid_filter
         run: |
@@ -68,10 +69,8 @@ jobs:
           FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ KernelSU/ 2>/dev/null || true)
           echo "Files: $FILES"
           for f in $FILES; do
-            # Xóa mọi dòng log chứa volume_pressed_count
             sed -i '/pr_info.*volume_pressed_count/d' "$f"
             sed -i '/ksu_pr_info.*volume_pressed_count/d' "$f"
-            sed -i '/pr_info.*vol_up.*vol_down/d' "$f"
             echo "Patched: $f"
           done
 
@@ -86,7 +85,6 @@ jobs:
               || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_CONSERVATIVE=y' >> "$cfg"
             grep -q '^CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y' "$cfg" \
               || echo 'CONFIG_CPU_FREQ_DEFAULT_GOV_ONDEMAND=y' >> "$cfg"
-            echo "Tuned: $cfg"
           done
 
       - name: Set clean kernel version
@@ -101,7 +99,16 @@ jobs:
             sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
           fi
           echo "-NguyenKhanhHau-Android-17" > localversion
-          echo "localversion: $(cat localversion)"
+
+      - name: Patch AOD brightness flicker
+        run: |
+          set -euxo pipefail
+          for f in $(find drivers/video -name 's6d7at0b_*_lcd_ctrl.c' 2>/dev/null); do
+            echo "Patching AOD: $f"
+            if ! grep -q 'AOD fix: skip brightness when panel not resumed' "$f"; then
+              sed -i 's|\t\tdsim_panel_set_brightness(lcd, 1);|\t\t/* AOD fix: skip brightness when panel not resumed */\n\t\tif (lcd->state == PANEL_STATE_RESUMED)\n\t\t\tdsim_panel_set_brightness(lcd, 1);|' "$f"
+            fi
+          done
 
       - name: Build kernel
         env:
@@ -117,9 +124,9 @@ jobs:
           export KERNEL_LOCALVERSION_NO_BRANCH=1
 
           case "$TARGET" in
-            a10) DEFCONFIG=exynos7885-a10_defconfig ;;
-            a30) DEFCONFIG=exynos7885-a30_defconfig ;;
-            *) echo "Unsupported device: $TARGET" >&2; exit 1 ;;
+            a10)  DEFCONFIG=exynos7885-a10_defconfig  ;;
+            a30)  DEFCONFIG=exynos7885-a30_defconfig  ;;
+            *) echo "Unsupported: $TARGET" >&2; exit 1 ;;
           esac
 
           make O=out ARCH=arm64 "$DEFCONFIG"
@@ -157,7 +164,22 @@ jobs:
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
           cd AnyKernel3
-          zip -r -q "../Eureka_${TARGET}_Stable_SUSFS_BatteryFix.zip" .
+          zip -r -q "../Eureka_${TARGET}_R15Next_Android13-17_SukiSU_SUSFS_Clang18.zip" .
+
+      - name: Patch DTBO to disable dm-verity
+        run: |
+          set -euxo pipefail
+          # Patch DTBO tổng hợp: decompile → xóa firmware node → recompile
+          if [ -f out/arch/arm64/boot/dtbo.img ]; then
+            dtc -I dtb -O dts out/arch/arm64/boot/dtbo.img -o $PREFIX/tmp/dtbo.dts 2>/dev/null || true
+            if [ -f $PREFIX/tmp/dtbo.dts ]; then
+              sed -i '/firmware {/,/};/d' $PREFIX/tmp/dtbo.dts
+              dtc -I dts -O dtb $PREFIX/tmp/dtbo.dts -o out/arch/arm64/boot/dtbo.img
+              echo "Patched DTBO (firmware node removed)"
+            else
+              echo "⚠️ Không parse được DTBO tổng hợp"
+            fi
+          fi
 
       - name: Show kernel version
         if: always()
@@ -167,12 +189,14 @@ jobs:
           cat out/include/generated/utsrelease.h || true
           echo "===== config ====="
           grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
+          echo "===== veritymode ====="
+          grep -i verity /proc/cmdline 2>/dev/null || echo "(không có)"
 
       - name: Upload zip
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-${{ matrix.target }}-Stable-SUSFS
+          name: Eureka-${{ matrix.target }}-R15Next
           path: Eureka_*.zip
           if-no-files-found: warn
 
