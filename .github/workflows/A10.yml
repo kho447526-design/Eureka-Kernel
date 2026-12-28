@@ -1,10 +1,10 @@
-name: Build Eureka kernel R15-Next for Galaxy A10 (Stable + SUSFS + 1.5GB ZRAM)
+name: Build Eureka kernel R15-Next (Eureka-a10-Android-17)
 
 on:
   workflow_dispatch:
     inputs:
       device:
-        description: "Device"
+        description: Device
         type: choice
         options:
           - a10
@@ -24,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
+        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10", "a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
       - name: Checkout kernel source from 447523
@@ -47,8 +47,8 @@ jobs:
             libncurses-dev python3 zip unzip cpio lz4 xz-utils \
             device-tree-compiler git git-lfs
           for tool in clang clang++ ld.lld llvm-nm llvm-ar llvm-objcopy \
-                      llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
-            [ -e "/usr/bin/${tool}-18" ] && sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
+            llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
+            [ -e /usr/bin/${tool}-18 ] && sudo ln -sf /usr/bin/${tool}-18 /usr/bin/${tool}
           done
           clang --version
           dtc --version
@@ -66,13 +66,34 @@ jobs:
       - name: Disable volume key spam log
         run: |
           set -euxo pipefail
-          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ KernelSU/ 2>/dev/null || true)
+          FILES=$(grep -rl "volume_pressed_count" drivers/ kernel/ KernelSU/ 2>/dev/null || true)
           echo "Files: $FILES"
           for f in $FILES; do
             sed -i '/pr_info.*volume_pressed_count/d' "$f"
             sed -i '/ksu_pr_info.*volume_pressed_count/d' "$f"
             echo "Patched: $f"
           done
+
+      - name: Patch 1.5GB ZRAM default in kernel driver
+        run: |
+          set -euxo pipefail
+          ZRAM_DRV="drivers/block/zram/zram_drv.c"
+          if [ -f "$ZRAM_DRV" ]; then
+            sed -i 's/default_compressor\[.*\] = ".*";/default_compressor[CRYPTO_MAX_ALG_NAME] = "lz4";/' "$ZRAM_DRV" || true
+            python3 -c '
+          with open("drivers/block/zram/zram_drv.c", "r") as f:
+              code = f.read()
+          target = "zram->disksize = disksize;"
+          replacement = """if (disksize > 0 && disksize < 1610612736ULL) {
+                  disksize = 1610612736ULL;
+              }
+              zram->disksize = disksize;"""
+          if target in code:
+              code = code.replace(target, replacement, 1)
+          with open("drivers/block/zram/zram_drv.c", "w") as f:
+              f.write(code)
+          '
+          fi
 
       - name: Set clean kernel version
         run: |
@@ -82,12 +103,12 @@ jobs:
             sed -i 's|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=""|' "$cfg"
             sed -i 's|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|' "$cfg"
           done
-          if grep -q '^EXTRAVERSION' Makefile; then
+          if grep -q "^EXTRAVERSION" Makefile; then
             sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
           fi
           echo "-NguyenKhanhHau-Android-17" > localversion
 
-      - name: Build kernel & package AnyKernel3 with 1.5GB ZRAM
+      - name: Build kernel & package ZIP
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -99,83 +120,52 @@ jobs:
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION=
           export KERNEL_LOCALVERSION_NO_BRANCH=1
+
           case "$TARGET" in
-            a10)  DEFCONFIG=exynos7885-a10_defconfig  ;;
-            a30)  DEFCONFIG=exynos7885-a30_defconfig  ;;
+            a10) DEFCONFIG=exynos7885-a10_defconfig ;;
+            a30) DEFCONFIG=exynos7885-a30_defconfig ;;
             *) echo "Unsupported: $TARGET" >&2; exit 1 ;;
           esac
+
           make O=out ARCH=arm64 "$DEFCONFIG"
+
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
             -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_SUS_MAP \
+            -e KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_ENABLE_LOG \
             -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             -d KSU_SUSFS_PRIORITY_UID_FILTER \
-            -d KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_OPEN_REDIRECT \
             -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -d KSU_TAMPER_SYSCALL_TABLE \
             -d KSU_HACK_ARM64_BRANCH_LINK -d KPM \
             -e ZRAM -e ZSMALLOC -e SWAP \
             -e CRYPTO_LZ4 -e CRYPTO_ZSTD \
+            --set-str ZRAM_DEF_COMP "lz4" \
             -d SLUB_DEBUG -d DEBUG_FS \
-            -d CC_OPTIMIZE_FOR_PERFORMANCE \
-            -e CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN -d FTRACE
+
           make O=out ARCH=arm64 olddefconfig
-          grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
-          grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
-          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
+
+          grep -q "^CONFIG_KSU=y$" out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
+          grep -q "^CONFIG_KSU_SUSFS=y$" out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
+
+          make -j$(nproc) O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            Image dtbo.img dtb.img 2>&1 | tee build.log
+            Image 2>&1 | tee build.log
 
+          # Dùng thư mục AnyKernel3 có sẵn trong repo, chỉ chép Image sạch và không can thiệp ramdisk/dtb
           cp out/arch/arm64/boot/Image AnyKernel3/
-          cp out/arch/arm64/boot/dtbo.img AnyKernel3/
-          cp out/arch/arm64/boot/dtb.img AnyKernel3/
+          rm -f AnyKernel3/dtbo.img AnyKernel3/dtb.img
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
 
-          # Inject 1.5GB ZRAM auto-activation into AnyKernel3
-          mkdir -p AnyKernel3/ramdisk
-          cat << 'EOF' > AnyKernel3/ramdisk/init.eureka.zram.rc
-          on boot
-              write /proc/sys/vm/swappiness 100
-              write /proc/sys/vm/page-cluster 0
-              exec u:r:magisk:s0 root root -- /system/bin/sh -c "swapoff /dev/block/zram0 2>/dev/null; echo 1 > /sys/block/zram0/reset 2>/dev/null; echo lz4 > /sys/block/zram0/comp_algorithm 2>/dev/null; echo 1610612736 > /sys/block/zram0/disksize; mkswap /dev/block/zram0; swapon /dev/block/zram0 -p 32758"
-          EOF
-          chmod 0750 AnyKernel3/ramdisk/init.eureka.zram.rc
-
-          python3 -c '
-          with open("AnyKernel3/anykernel.sh", "r") as f:
-              ak = f.read()
-
-          zram_patch = """
-          # Auto-enable 1.5GB LZ4 ZRAM
-          ui_print "Enabling 1.5GB LZ4 ZRAM...";
-          for fstab in ramdisk/fstab.exynos*; do
-            if [ -f "$fstab" ]; then
-              sed -i -E "s|zramsize=[0-9]+|zramsize=1610612736|g" "$fstab";
-            fi;
-          done;
-          if [ -f ramdisk/init.rc ]; then
-            insert_line ramdisk/init.rc "init.eureka.zram.rc" after "import /init.environ.rc" "import /init.eureka.zram.rc";
-          fi;
-          """
-
-          if "write_boot;" in ak:
-              ak = ak.replace("write_boot;", zram_patch + "\nwrite_boot;", 1)
-          else:
-              ak += "\n" + zram_patch
-
-          with open("AnyKernel3/anykernel.sh", "w") as f:
-              f.write(ak)
-          '
-
           cd AnyKernel3
-          zip -r -q "../Eureka_${TARGET}_R15Next_Android13-17_SukiSU_SUSFS_Clang18.zip" .
+          zip -r -q "../Eureka-${TARGET}-Android-17.zip" .
 
       - name: Show kernel version
         if: always()
@@ -184,14 +174,14 @@ jobs:
           echo "===== utsrelease ====="
           cat out/include/generated/utsrelease.h || true
           echo "===== config ====="
-          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|ZRAM)=' out/.config || true
 
-      - name: Upload zip
+      - name: Upload ZIP
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-${{ matrix.target }}-R15Next
-          path: Eureka_*.zip
+          name: Eureka-${{ matrix.target }}-Android-17
+          path: Eureka-*-Android-17.zip
           if-no-files-found: warn
 
       - name: Upload failure logs
