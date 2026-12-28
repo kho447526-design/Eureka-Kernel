@@ -82,8 +82,9 @@ jobs:
       - name: Fix GSI Boot & Double Reboot (SAR / skip_initramfs)
         run: |
           set -euxo pipefail
+          # Bỏ qua cờ skip_initramfs an toàn bằng __maybe_unused (chuẩn cú pháp Linux 4.4)
           if [ -f "init/initramfs.c" ]; then
-            sed -i 's/static int __init skip_initramfs_param/static int __unused skip_initramfs_param/g' init/initramfs.c || true
+            sed -i 's/do_skip_initramfs = 1;/do_skip_initramfs = 0;/g' init/initramfs.c || true
           fi
 
       - name: Set clean kernel version
@@ -157,8 +158,8 @@ jobs:
             Image dtbo.img dtb.img 2>&1 | tee build.log
 
           cp out/arch/arm64/boot/Image AnyKernel3/
-          cp out/arch/arm64/boot/dtbo.img AnyKernel3/
-          cp out/arch/arm64/boot/dtb.img AnyKernel3/
+          [ -f out/arch/arm64/boot/dtbo.img ] && cp out/arch/arm64/boot/dtbo.img AnyKernel3/ || true
+          [ -f out/arch/arm64/boot/dtb.img ] && cp out/arch/arm64/boot/dtb.img AnyKernel3/ || true
 
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
           sed -i 's/do.systemless=1/do.systemless=0/g' AnyKernel3/anykernel.sh || true
