@@ -113,14 +113,39 @@ jobs:
       - name: Find and patch firmware node in DTBO sources
         run: |
           set -euxo pipefail
-          echo "=== Searching for firmware node ==="
-          grep -rn 'firmware {' arch/arm64/boot/dts/exynos/ 2>/dev/null | head -20 || echo "not found"
-          FILES=$(grep -rl 'firmware {' arch/arm64/boot/dts/exynos/ 2>/dev/null || true)
-          echo "Files with firmware node: $FILES"
-          for f in $FILES; do
-            echo "Patching: $f"
-            sed -i '/firmware {/,/};/d' "$f"
-          done
+          python3 -c '
+          import glob, re
+
+          for path in glob.glob("arch/arm64/boot/dts/exynos/**/*.dts*", recursive=True):
+              with open(path, "r") as f:
+                  content = f.read()
+
+              pattern = re.compile(r"\bfirmware\s*\{")
+              match = pattern.search(content)
+              if not match:
+                  continue
+
+              print(f"Patching: {path}")
+              while match:
+                  start = match.start()
+                  brace_count = 0
+                  end = start
+                  for i in range(match.end() - 1, len(content)):
+                      if content[i] == "{":
+                          brace_count += 1
+                      elif content[i] == "}":
+                          brace_count -= 1
+                          if brace_count == 0:
+                              end = i + 1
+                              if end < len(content) and content[end] == ";":
+                                  end += 1
+                              break
+                  content = content[:start] + content[end:]
+                  match = pattern.search(content)
+
+              with open(path, "w") as f:
+                  f.write(content)
+          '
 
       - name: Build kernel
         env:
@@ -134,15 +159,12 @@ jobs:
           export KBUILD_BUILD_HOST=Eureka.org
           export LOCALVERSION=
           export KERNEL_LOCALVERSION_NO_BRANCH=1
-
           case "$TARGET" in
             a10)  DEFCONFIG=exynos7885-a10_defconfig  ;;
             a30)  DEFCONFIG=exynos7885-a30_defconfig  ;;
             *) echo "Unsupported: $TARGET" >&2; exit 1 ;;
           esac
-
           make O=out ARCH=arm64 "$DEFCONFIG"
-
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
@@ -159,18 +181,14 @@ jobs:
             -d CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN -d FTRACE
-
           make O=out ARCH=arm64 olddefconfig
-
           grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
           grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
-
           make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             Image dtbo.img dtb.img 2>&1 | tee build.log
-
           cp out/arch/arm64/boot/Image AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
