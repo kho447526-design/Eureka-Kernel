@@ -122,6 +122,15 @@ jobs:
             echo "Patched: $f"
           done
 
+          - name: List DTBO files
+        run: |
+         echo "=== dtbo directory ==="
+         ls -la arch/arm64/boot/dts/exynos/dtbo/ 2>/dev/null || echo "not found"
+         echo "=== find all dtbo ==="
+         find arch/arm64/boot/dts/ -name '*.dtbo' 2>/dev/null | head -50
+         echo "=== find a10 dtbo ==="
+         find . -name '*a10*.dtbo' 2>/dev/null | head -20
+
       - name: Build kernel
         env:
           TARGET: ${{ matrix.target }}
