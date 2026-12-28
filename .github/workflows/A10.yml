@@ -157,11 +157,11 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            Image 2>&1 | tee build.log
+            Image dtbo.img dtb.img 2>&1 | tee build.log
 
-          # Dùng thư mục AnyKernel3 có sẵn trong repo, chỉ chép Image sạch và không can thiệp ramdisk/dtb
           cp out/arch/arm64/boot/Image AnyKernel3/
-          rm -f AnyKernel3/dtbo.img AnyKernel3/dtb.img
+          cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+          cp out/arch/arm64/boot/dtb.img AnyKernel3/
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
 
           cd AnyKernel3
