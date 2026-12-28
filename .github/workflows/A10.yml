@@ -110,25 +110,16 @@ jobs:
             fi
           done
 
-      - name: List DTBO files
-        run: |
-          echo "=== dtbo directory ==="
-          ls -la arch/arm64/boot/dts/exynos/dtbo/ 2>/dev/null || echo "not found"
-          echo "=== find all dtbo ==="
-          find arch/arm64/boot/dts/ -name '*.dtbo' 2>/dev/null | head -50
-          echo "=== find a10 dtbo ==="
-          find . -name '*a10*.dtbo' 2>/dev/null | head -20
-
-      - name: Patch DTBO sources to disable dm-verity
+      - name: Find and patch firmware node in DTBO sources
         run: |
           set -euxo pipefail
-          DTBO_FILES=$(find arch/arm64/boot/dts/exynos/dtbo/ -name '*.dtbo' 2>/dev/null || true)
-          echo "DTBO files: $DTBO_FILES"
-          for f in $DTBO_FILES; do
-            dtc -I dtb -O dts "$f" -o /tmp/dtbo.dts 2>/dev/null || { echo "skip: $f"; continue; }
-            sed -i '/firmware {/,/};/d' /tmp/dtbo.dts
-            dtc -I dts -O dtb /tmp/dtbo.dts -o "$f"
-            echo "Patched: $f"
+          echo "=== Searching for firmware node ==="
+          grep -rn 'firmware {' arch/arm64/boot/dts/exynos/ 2>/dev/null | head -20 || echo "not found"
+          FILES=$(grep -rl 'firmware {' arch/arm64/boot/dts/exynos/ 2>/dev/null || true)
+          echo "Files with firmware node: $FILES"
+          for f in $FILES; do
+            echo "Patching: $f"
+            sed -i '/firmware {/,/};/d' "$f"
           done
 
       - name: Build kernel
