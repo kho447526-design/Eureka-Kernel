@@ -1,18 +1,33 @@
-name: Build Eureka Kernel A10 (SukiSU-Nova + SUSFS + Flyme 13 + A11-13)
+name: Build Eureka kernel R15-Next (SukiSU-Nova + SUSFS + Flyme & A11-17)
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - R15-Next
+    inputs:
+      device:
+        description: "Device"
+        type: choice
+        options:
+          - a10
+          - a30
+          - a10,a30
+        required: true
+        default: a10
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build_a10_sukisu_susfs:
+  build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
-      - name: 1. Checkout Source (kho447523-dotcom/Eureka-Kernel)
+      - name: Checkout kernel source from 447523
         uses: actions/checkout@v4
         with:
           repository: kho447523-dotcom/Eureka-Kernel
@@ -20,7 +35,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: 2. Cài đặt gói hệ thống & Clang 18
+      - name: Install tools + clang-18 + dtc
         run: |
           set -euxo pipefail
           sudo apt-get update
@@ -30,152 +45,150 @@ jobs:
             gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
             build-essential bc flex bison libssl-dev libelf-dev \
             libncurses-dev python3 zip unzip cpio lz4 xz-utils \
-            device-tree-compiler git git-lfs patch curl wget
-
+            device-tree-compiler git git-lfs
           for tool in clang clang++ ld.lld llvm-nm llvm-ar llvm-objcopy \
             llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
             [ -e "/usr/bin/${tool}-18" ] && sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
           done
           clang --version
+          dtc --version
 
-      - name: 3. Tích hợp SukiSU-Nova & Vá SUSFS (Kernel 4.4)
+      - name: Switch to SukiSU-Nova & Patch priority_uid_filter
         run: |
-          # 3.1. Liên kết SukiSU-Nova từ repo hoặc tải từ SukiSU-Ultra
-          rm -rf drivers/kernelsu
+          set -euxo pipefail
           if [ -d "SukiSU-Nova/kernel" ]; then
+            rm -rf drivers/kernelsu
             ln -sf "$(pwd)/SukiSU-Nova/kernel" drivers/kernelsu
-            echo "Đã liên kết SukiSU-Nova/kernel có sẵn trong repo."
-          else
-            git clone --depth=1 https://github.com -b main ~/SukiSU-Ultra
-            ln -sf "$HOME/SukiSU-Ultra/kernel" drivers/kernelsu
-            echo "Đã tải và liên kết SukiSU-Ultra."
+            echo "Switched drivers/kernelsu -> SukiSU-Nova/kernel"
           fi
 
-          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          grep -q "kernelsu" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          for f in drivers/kernelsu/manager/pkg_observer.c drivers/kernelsu/supercall/supercall.c KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
+            [ -f "$f" ] || continue
+            sed -i 's|susfs_parse_priority_app_strings();|/* disabled */|g' "$f"
+            sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled */|g' "$f"
+            sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
+          done
 
-          # 3.2. Kiểm tra và áp dụng patch SUSFS cho nhân 4.4 nếu repo chưa có sẵn
-          if [ ! -f "fs/susfs.c" ]; then
-            echo "Chưa thấy fs/susfs.c, tiến hành tải SUSFS cho Kernel 4.4..."
-            git clone --depth=1 -b kernel-4.4 https://gitlab.com ~/susfs4ksu || true
-            if [ -d "$HOME/susfs4ksu/kernel_patches" ]; then
-              cp -r ~/susfs4ksu/kernel_patches/fs/* fs/
-              cp -r ~/susfs4ksu/kernel_patches/include/linux/* include/linux/
-              patch -p1 --forward < ~/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.4.patch || true
-              cd drivers/kernelsu
-              patch -p1 --forward < ~/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
-              cd ../..
-            fi
-          else
-            echo "Repo đã có sẵn mã nguồn fs/susfs.c!"
-          fi
-
-      - name: 4. Cấu hình Defconfig (SukiSU-Nova + SUSFS + Flyme 13 + A11-13)
+      - name: Disable volume key spam log
         run: |
-          DEFCONFIG=$(find arch/arm64/configs -name "*a10*defconfig" | head -n 1)
-          echo "Đang sử dụng defconfig: $DEFCONFIG"
+          set -euxo pipefail
+          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ KernelSU/ SukiSU-Nova/ 2>/dev/null || true)
+          echo "Files: $FILES"
+          for f in $FILES; do
+            sed -i '/pr_info.*volume_pressed_count/d' "$f"
+            sed -i '/ksu_pr_info.*volume_pressed_count/d' "$f"
+            echo "Patched: $f"
+          done
 
-          if [ -f "fs/susfs.c" ]; then
-            KPROBE_FLAG="# CONFIG_KSU_KPROBES_HOOK is not set"
-          else
-            KPROBE_FLAG="CONFIG_KSU_KPROBES_HOOK=y"
-          fi
-
-          cat << EOF >> "$DEFCONFIG"
-          # --- SukiSU-Nova ---
-          CONFIG_KSU=y
-          $KPROBE_FLAG
-          CONFIG_KPROBES=y
-          CONFIG_HAVE_KPROBES=y
-          CONFIG_KPROBE_EVENTS=y
-          CONFIG_OVERLAY_FS=y
-
-          # --- SUSFS (Ẩn Root cấp Kernel) ---
-          CONFIG_KSU_SUSFS=y
-          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_PATH=y
-          CONFIG_KSU_SUSFS_SUS_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SUS_KSTAT=y
-          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
-          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
-          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
-          CONFIG_KSU_SUSFS_ENABLE_LOG=y
-          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
-          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
-          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
-
-          # --- Tương thích Android 11-13 & Flyme 13 GSI ---
-          CONFIG_ANDROID_BINDERFS=y
-          CONFIG_PSI=y
-          CONFIG_CGROUPS=y
-          CONFIG_CGROUP_FREEZER=y
-          CONFIG_CGROUP_BPF=y
-          CONFIG_MEMCG=y
-          CONFIG_BPF_SYSCALL=y
-          CONFIG_EROFS_FS=y
-          CONFIG_EROFS_FS_ZIP=y
-          CONFIG_F2FS_FS=y
-          CONFIG_EXT4_FS=y
-
-          # --- Tối ưu RAM 2GB cho Flyme ---
-          CONFIG_ZRAM=y
-          CONFIG_CRYPTO_LZ4=y
-          CONFIG_ZSMALLOC=y
-          CONFIG_SECURITY_SELINUX_DEVELOP=y
-          EOF
-
-      - name: 5. Biên dịch Kernel (Image, DTB, DTBO)
+      - name: Set clean kernel version
         run: |
+          set -euxo pipefail
+          for cfg in arch/arm64/configs/exynos7885-*_defconfig; do
+            [ -f "$cfg" ] || continue
+            sed -i 's|^CONFIG_LOCALVERSION=.*|CONFIG_LOCALVERSION=""|' "$cfg"
+            sed -i 's|^CONFIG_LOCALVERSION_AUTO=.*|# CONFIG_LOCALVERSION_AUTO is not set|' "$cfg"
+          done
+          if grep -q '^EXTRAVERSION' Makefile; then
+            sed -i 's|^EXTRAVERSION.*|EXTRAVERSION =|' Makefile
+          fi
+          echo "-NguyenKhanhHau-A11-17" > localversion
+
+      - name: Build kernel
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euxo pipefail
           export ARCH=arm64
-          export SUBARCH=arm64
-          export KBUILD_BUILD_USER=Eureka-SukiSU-SUSFS
-          export KBUILD_BUILD_HOST=kho447523
-
-          DEFCONFIG_NAME=$(basename $(find arch/arm64/configs -name "*a10*defconfig" | head -n 1))
-
-          make O=out ARCH=arm64 "$DEFCONFIG_NAME"
-          make -j$(nproc --all) O=out \
-            ARCH=arm64 \
-            LLVM=1 \
-            LLVM_IAS=1 \
+          export CROSS_COMPILE=aarch64-linux-gnu-
+          export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+          export KBUILD_BUILD_USER=Eureka
+          export KBUILD_BUILD_HOST=Eureka.org
+          export KERNEL_LOCALVERSION_NO_BRANCH=1
+          case "$TARGET" in
+            a10) DEFCONFIG=exynos7885-a10_defconfig ;;
+            a30) DEFCONFIG=exynos7885-a30_defconfig ;;
+            *) echo "Unsupported: $TARGET" >&2; exit 1 ;;
+          esac
+          make O=out ARCH=arm64 "$DEFCONFIG"
+          
+          # Cấu hình tổng hợp: SukiSU-Nova/SUSFS + Flyme 13 GSI + Android 11-17 + Fix Netfilter
+          scripts/config --file out/.config \
+            -e KSU -e KSU_SUSFS \
+            -e KPROBES -e HAVE_KPROBES -e KRETPROBES \
+            -e OVERLAY_FS \
+            -e ANDROID_BINDERFS -e PSI \
+            -e EROFS_FS -e EROFS_FS_ZIP \
+            -e F2FS_FS -e EXT4_FS -e EXT4_FS_SECURITY \
+            -e NETFILTER -e NETFILTER_ADVANCED \
+            -e NF_CONNTRACK -e NF_CONNTRACK_MARK \
+            -e NETFILTER_XT_CONNMARK \
+            -e NETFILTER_XT_TARGET_CONNMARK \
+            -e NETFILTER_XT_MATCH_CONNMARK \
+            -e NETFILTER_XT_TARGET_NFLOG \
+            -e IP_NF_IPTABLES -e IP_NF_FILTER -e IP_NF_TARGET_REJECT \
+            -e IP6_NF_IPTABLES -e IP6_NF_FILTER -e IP6_NF_TARGET_REJECT \
+            -e CGROUPS -e MEMCG -e CGROUP_SCHED -e CGROUP_FREEZER -e CGROUP_BPF -e BPF_SYSCALL \
+            -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
+            -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_SUS_MAP \
+            -d KSU_SUSFS_ENABLE_LOG \
+            -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
+            -d KSU_SUSFS_PRIORITY_UID_FILTER \
+            -d KSU_SUSFS_SUS_MOUNT \
+            -d KSU_SUSFS_OPEN_REDIRECT \
+            -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
+            -d KSU_TAMPER_SYSCALL_TABLE \
+            -d KSU_HACK_ARM64_BRANCH_LINK -d KPM \
+            -e ZRAM -e ZSMALLOC -e SWAP \
+            -e CRYPTO_LZ4 -e CRYPTO_ZSTD \
+            -d SLUB_DEBUG -d DEBUG_FS \
+            -d CC_OPTIMIZE_FOR_PERFORMANCE \
+            -e CC_OPTIMIZE_FOR_SIZE \
+            -d LTO_CLANG \
+            -d DEBUG_KERNEL -d KASAN -d FTRACE
+            
+          make O=out ARCH=arm64 olddefconfig
+          grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
+          grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
+          grep -q '^CONFIG_OVERLAY_FS=y$' out/.config || { echo "CONFIG_OVERLAY_FS=y not set" >&2; exit 1; }
+          grep -q '^CONFIG_NETFILTER_XT_CONNMARK=y$' out/.config || { echo "CONFIG_NETFILTER_XT_CONNMARK=y not set" >&2; exit 1; }
+          
+          make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-Wno-error" \
             Image dtbo.img dtb.img 2>&1 | tee build.log
+            
+          cp out/arch/arm64/boot/Image AnyKernel3/
+          cp out/arch/arm64/boot/dtbo.img AnyKernel3/
+          cp out/arch/arm64/boot/dtb.img AnyKernel3/
+          sed -i -E 's|^supported\.versions=.*|supported.versions=11,12,13,14,15,16,17|' AnyKernel3/anykernel.sh
+          
+          UPPER_TARGET=$(echo "$TARGET" | tr '[:lower:]' '[:upper:]')
+          cd AnyKernel3
+          zip -r -q "../Eureka-${UPPER_TARGET}-A11-17-Flyme.zip" .
 
-      - name: 6. Đóng gói AnyKernel3 Flashable ZIP
+      - name: Show kernel version
+        if: always()
+        continue-on-error: true
         run: |
-          mkdir -p ~/flash_zip
-          if [ -d "AnyKernel3" ] && [ -f "AnyKernel3/anykernel.sh" ]; then
-            cp -r AnyKernel3/* ~/flash_zip/
-          else
-            git clone --depth=1 https://github.com ~/flash_zip
-            sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=/dev/block/platform/13500000.dwmmc0/by-name/boot;|g' ~/flash_zip/anykernel.sh
-          fi
-          rm -rf ~/flash_zip/.git
+          echo "===== utsrelease ====="
+          cat out/include/generated/utsrelease.h || true
+          echo "===== config ====="
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPROBES|OVERLAY_FS|NETFILTER_XT_CONNMARK|MEMCG|EROFS_FS|CGROUP_FREEZER|ANDROID_BINDERFS)=' out/.config || true
 
-          cp out/arch/arm64/boot/Image ~/flash_zip/
-          [ -f "out/arch/arm64/boot/dtb.img" ] && cp out/arch/arm64/boot/dtb.img ~/flash_zip/
-          [ -f "out/arch/arm64/boot/dtbo.img" ] && cp out/arch/arm64/boot/dtbo.img ~/flash_zip/
-
-          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' ~/flash_zip/anykernel.sh
-          sed -i -E 's|^supported\.versions=.*|supported.versions=11,12,13,14,15|' ~/flash_zip/anykernel.sh
-          sed -i 's/kernel.string=.*/kernel.string=Eureka-A10-SukiSU-SUSFS-Flyme-A11-13/g' ~/flash_zip/anykernel.sh
-
-          cd ~/flash_zip
-          zip -r9 ~/Eureka-A10-SukiSU-SUSFS-Flyme-A11-13.zip *
-
-      - name: 7. Xuất file Flashable ZIP
+      - name: Upload zip
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-A10-SukiSU-SUSFS-Flyme-A11-13
-          path: ~/Eureka-A10-SukiSU-SUSFS-Flyme-A11-13.zip
+          name: Eureka-${{ matrix.target }}-A11-17-Flyme
+          path: Eureka-*-A11-17-Flyme.zip
+          if-no-files-found: warn
 
-      - name: Upload log lỗi nếu biên dịch thất bại
+      - name: Upload failure logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-failure-logs-a10
+          name: build-failure-logs-${{ matrix.target }}
           path: build.log
+          if-no-files-found: ignore
