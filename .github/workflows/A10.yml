@@ -98,17 +98,18 @@ jobs:
           export KBUILD_BUILD_USER=Eureka
           export KBUILD_BUILD_HOST=Eureka.org
           export KERNEL_LOCALVERSION_NO_BRANCH=1
-
           case "$TARGET" in
             a10) DEFCONFIG=exynos7885-a10_defconfig ;;
             a30) DEFCONFIG=exynos7885-a30_defconfig ;;
             *) echo "Unsupported: $TARGET" >&2; exit 1 ;;
           esac
-
           make O=out ARCH=arm64 "$DEFCONFIG"
-
+          
+          # Bổ sung OVERLAY_FS và EXT4_FS để khắc phục lỗi mount modules.img trên Android 17 GSI
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
+            -e OVERLAY_FS \
+            -e EXT4_FS -e EXT4_FS_SECURITY \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
             -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_SUS_MAP \
             -d KSU_SUSFS_ENABLE_LOG \
@@ -126,23 +127,22 @@ jobs:
             -e CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN -d FTRACE
-
+            
           make O=out ARCH=arm64 olddefconfig
-
           grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
           grep -q '^CONFIG_KSU_SUSFS=y$' out/.config || { echo "CONFIG_KSU_SUSFS=y not set" >&2; exit 1; }
-
+          grep -q '^CONFIG_OVERLAY_FS=y$' out/.config || { echo "CONFIG_OVERLAY_FS=y not set" >&2; exit 1; }
+          
           make -j"$(nproc)" O=out ARCH=arm64 LLVM=1 LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             KCFLAGS="-Wno-error" \
             Image dtbo.img dtb.img 2>&1 | tee build.log
-
+            
           cp out/arch/arm64/boot/Image AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
-
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
           cd AnyKernel3
           zip -r -q "../Eureka_${TARGET}_R15Next_Android13-17_SukiSU_SUSFS_Clang18.zip" .
@@ -154,7 +154,7 @@ jobs:
           echo "===== utsrelease ====="
           cat out/include/generated/utsrelease.h || true
           echo "===== config ====="
-          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM)=' out/.config || true
+          grep -E '^CONFIG_(KSU|KSU_SUSFS|KPM|OVERLAY_FS)=' out/.config || true
 
       - name: Upload zip
         if: always()
