@@ -1,0 +1,165 @@
+name: Build Eureka Kernel A10 (SukiSU-Nova + SUSFS + Flyme 13 + A11-13)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - R15-Next
+
+jobs:
+  build_a10_sukisu_susfs:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+
+    steps:
+      - name: 1. Checkout Source (kho447523-dotcom/Eureka-Kernel)
+        uses: actions/checkout@v4
+        with:
+          repository: kho447523-dotcom/Eureka-Kernel
+          submodules: recursive
+          fetch-depth: 1
+
+      - name: 2. Cài đặt gói hệ thống & Clang 18
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python2 python3 python-is-python3 zip unzip wget lz4 device-tree-compiler patch
+          mkdir -p ~/toolchain/clang-18
+          wget -q https://googlesource.com -O clang.tar.gz
+          tar -xzf clang.tar.gz -C ~/toolchain/clang-18
+          rm -f clang.tar.gz
+
+      - name: 3. Tích hợp SukiSU-Nova & Vá SUSFS (Kernel 4.4)
+        run: |
+          # 3.1. Liên kết SukiSU-Nova từ repo hoặc tải từ SukiSU-Ultra
+          rm -rf drivers/kernelsu
+          if [ -d "SukiSU-Nova/kernel" ]; then
+            ln -sf "$(pwd)/SukiSU-Nova/kernel" drivers/kernelsu
+            echo "Đã liên kết SukiSU-Nova/kernel có sẵn trong repo."
+          else
+            git clone --depth=1 https://github.com -b main ~/SukiSU-Ultra
+            ln -sf "$HOME/SukiSU-Ultra/kernel" drivers/kernelsu
+            echo "Đã tải và liên kết SukiSU-Ultra."
+          fi
+
+          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          grep -q "kernelsu" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+          # 3.2. Kiểm tra và áp dụng patch SUSFS cho nhân 4.4 nếu repo chưa có sẵn
+          if [ ! -f "fs/susfs.c" ]; then
+            echo "Chưa thấy fs/susfs.c, tiến hành tải SUSFS cho Kernel 4.4..."
+            git clone --depth=1 -b kernel-4.4 https://gitlab.com ~/susfs4ksu || true
+            if [ -d "$HOME/susfs4ksu/kernel_patches" ]; then
+              cp -r ~/susfs4ksu/kernel_patches/fs/* fs/
+              cp -r ~/susfs4ksu/kernel_patches/include/linux/* include/linux/
+              patch -p1 --forward < ~/susfs4ksu/kernel_patches/50_add_susfs_in_kernel-4.4.patch || true
+              cd drivers/kernelsu
+              patch -p1 --forward < ~/susfs4ksu/kernel_patches/KernelSU/10_enable_susfs_for_ksu.patch || true
+              cd ../..
+            fi
+          else
+            echo "Repo đã có sẵn mã nguồn fs/susfs.c!"
+          fi
+
+      - name: 4. Cấu hình Defconfig (SukiSU-Nova + SUSFS + Flyme 13 + A11-13)
+        run: |
+          DEFCONFIG=$(find arch/arm64/configs -name "*a10*defconfig" | head -n 1)
+          echo "Đang sử dụng defconfig: $DEFCONFIG"
+
+          # Tắt KPROBES_HOOK nếu repo đã vá sẵn hook thủ công trong fs/susfs.c để tránh xung đột
+          if [ -f "fs/susfs.c" ]; then
+            KPROBE_FLAG="# CONFIG_KSU_KPROBES_HOOK is not set"
+          else
+            KPROBE_FLAG="CONFIG_KSU_KPROBES_HOOK=y"
+          fi
+
+          cat << EOF >> "$DEFCONFIG"
+          # --- SukiSU-Nova ---
+          CONFIG_KSU=y
+          $KPROBE_FLAG
+          CONFIG_KPROBES=y
+          CONFIG_HAVE_KPROBES=y
+          CONFIG_KPROBE_EVENTS=y
+          CONFIG_OVERLAY_FS=y
+
+          # --- SUSFS (Ẩn Root cấp Kernel) ---
+          CONFIG_KSU_SUSFS=y
+          CONFIG_KSU_SUSFS_HAS_MAGIC_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_PATH=y
+          CONFIG_KSU_SUSFS_SUS_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_KSU_DEFAULT_MOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_SUS_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SUS_KSTAT=y
+          CONFIG_KSU_SUSFS_TRY_UMOUNT=y
+          CONFIG_KSU_SUSFS_AUTO_ADD_TRY_UMOUNT_FOR_BIND_MOUNT=y
+          CONFIG_KSU_SUSFS_SPOOF_UNAME=y
+          CONFIG_KSU_SUSFS_ENABLE_LOG=y
+          CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS=y
+          CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG=y
+          CONFIG_KSU_SUSFS_OPEN_REDIRECT=y
+
+          # --- Tương thích Android 11-13 & Flyme 13 GSI ---
+          CONFIG_ANDROID_BINDERFS=y
+          CONFIG_PSI=y
+          CONFIG_CGROUPS=y
+          CONFIG_CGROUP_FREEZER=y
+          CONFIG_CGROUP_BPF=y
+          CONFIG_MEMCG=y
+          CONFIG_BPF_SYSCALL=y
+          CONFIG_EROFS_FS=y
+          CONFIG_EROFS_FS_ZIP=y
+          CONFIG_F2FS_FS=y
+          CONFIG_EXT4_FS=y
+
+          # --- Tối ưu RAM 2GB cho Flyme ---
+          CONFIG_ZRAM=y
+          CONFIG_CRYPTO_LZ4=y
+          CONFIG_ZSMALLOC=y
+          CONFIG_SECURITY_SELINUX_DEVELOP=y
+          EOF
+
+      - name: 5. Biên dịch Kernel (Image, DTB, DTBO)
+        run: |
+          export PATH="$HOME/toolchain/clang-18/bin:$PATH"
+          export ARCH=arm64
+          export SUBARCH=arm64
+          export KBUILD_BUILD_USER=Eureka-SukiSU-SUSFS
+          export KBUILD_BUILD_HOST=kho447523
+
+          DEFCONFIG_NAME=$(basename $(find arch/arm64/configs -name "*a10*defconfig" | head -n 1))
+
+          make O=out ARCH=arm64 "$DEFCONFIG_NAME"
+          make -j$(nproc --all) O=out \
+            ARCH=arm64 \
+            CC=clang \
+            LLVM=1 \
+            LLVM_IAS=1 \
+            CLANG_TRIPLE=aarch64-linux-gnu- \
+            CROSS_COMPILE=aarch64-linux-gnu- \
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+
+      - name: 6. Đóng gói AnyKernel3 Flashable ZIP
+        run: |
+          mkdir -p ~/flash_zip
+          if [ -d "AnyKernel3" ] && [ -f "AnyKernel3/anykernel.sh" ]; then
+            cp -r AnyKernel3/* ~/flash_zip/
+          else
+            git clone --depth=1 https://github.com ~/flash_zip
+            sed -i 's|block=/dev/block/platform/omap/omap_hsmmc.0/by-name/boot;|block=/dev/block/platform/13500000.dwmmc0/by-name/boot;|g' ~/flash_zip/anykernel.sh
+          fi
+          rm -rf ~/flash_zip/.git
+
+          cp out/arch/arm64/boot/Image ~/flash_zip/
+          [ -f "out/arch/arm64/boot/dtb.img" ] && cp out/arch/arm64/boot/dtb.img ~/flash_zip/
+          [ -f "out/arch/arm64/boot/dtbo.img" ] && cp out/arch/arm64/boot/dtbo.img ~/flash_zip/
+
+          sed -i 's/do.devicecheck=1/do.devicecheck=0/g' ~/flash_zip/anykernel.sh
+          sed -i 's/kernel.string=.*/kernel.string=Eureka-A10-SukiSU-SUSFS-Flyme-A11-13/g' ~/flash_zip/anykernel.sh
+
+          cd ~/flash_zip
+          zip -r9 ~/Eureka-A10-SukiSU-SUSFS-Flyme-A11-13.zip *
+
+      - name: 7. Xuất file Flashable ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eureka-A10-SukiSU-SUSFS-Flyme-A11-13
+          path: ~/Eureka-A10-SukiSU-SUSFS-Flyme-A11-13.zip
