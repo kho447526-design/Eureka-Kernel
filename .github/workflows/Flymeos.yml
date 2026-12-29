@@ -8,7 +8,7 @@ on:
 
 jobs:
   build_a10_sukisu_susfs:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 120
 
     steps:
@@ -16,17 +16,27 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: kho447523-dotcom/Eureka-Kernel
+          ref: R15-Next
           submodules: recursive
           fetch-depth: 1
 
       - name: 2. Cài đặt gói hệ thống & Clang 18
         run: |
+          set -euxo pipefail
           sudo apt-get update
-          sudo apt-get install -y bc bison build-essential ccache curl flex git libelf-dev libssl-dev python2 python3 python-is-python3 zip unzip wget lz4 device-tree-compiler patch
-          mkdir -p ~/toolchain/clang-18
-          wget -q https://googlesource.com -O clang.tar.gz
-          tar -xzf clang.tar.gz -C ~/toolchain/clang-18
-          rm -f clang.tar.gz
+          sudo apt-get install -y --no-install-recommends \
+            clang-18 lld-18 llvm-18 \
+            gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu \
+            gcc-arm-linux-gnueabi binutils-arm-linux-gnueabi \
+            build-essential bc flex bison libssl-dev libelf-dev \
+            libncurses-dev python3 zip unzip cpio lz4 xz-utils \
+            device-tree-compiler git git-lfs patch curl wget
+
+          for tool in clang clang++ ld.lld llvm-nm llvm-ar llvm-objcopy \
+            llvm-strip llvm-objdump llvm-ranlib llvm-readelf; do
+            [ -e "/usr/bin/${tool}-18" ] && sudo ln -sf "/usr/bin/${tool}-18" "/usr/bin/${tool}"
+          done
+          clang --version
 
       - name: 3. Tích hợp SukiSU-Nova & Vá SUSFS (Kernel 4.4)
         run: |
@@ -65,7 +75,6 @@ jobs:
           DEFCONFIG=$(find arch/arm64/configs -name "*a10*defconfig" | head -n 1)
           echo "Đang sử dụng defconfig: $DEFCONFIG"
 
-          # Tắt KPROBES_HOOK nếu repo đã vá sẵn hook thủ công trong fs/susfs.c để tránh xung đột
           if [ -f "fs/susfs.c" ]; then
             KPROBE_FLAG="# CONFIG_KSU_KPROBES_HOOK is not set"
           else
@@ -119,7 +128,6 @@ jobs:
 
       - name: 5. Biên dịch Kernel (Image, DTB, DTBO)
         run: |
-          export PATH="$HOME/toolchain/clang-18/bin:$PATH"
           export ARCH=arm64
           export SUBARCH=arm64
           export KBUILD_BUILD_USER=Eureka-SukiSU-SUSFS
@@ -130,12 +138,12 @@ jobs:
           make O=out ARCH=arm64 "$DEFCONFIG_NAME"
           make -j$(nproc --all) O=out \
             ARCH=arm64 \
-            CC=clang \
             LLVM=1 \
             LLVM_IAS=1 \
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi-
+            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            Image dtbo.img dtb.img 2>&1 | tee build.log
 
       - name: 6. Đóng gói AnyKernel3 Flashable ZIP
         run: |
@@ -153,6 +161,7 @@ jobs:
           [ -f "out/arch/arm64/boot/dtbo.img" ] && cp out/arch/arm64/boot/dtbo.img ~/flash_zip/
 
           sed -i 's/do.devicecheck=1/do.devicecheck=0/g' ~/flash_zip/anykernel.sh
+          sed -i -E 's|^supported\.versions=.*|supported.versions=11,12,13,14,15|' ~/flash_zip/anykernel.sh
           sed -i 's/kernel.string=.*/kernel.string=Eureka-A10-SukiSU-SUSFS-Flyme-A11-13/g' ~/flash_zip/anykernel.sh
 
           cd ~/flash_zip
@@ -163,3 +172,10 @@ jobs:
         with:
           name: Eureka-A10-SukiSU-SUSFS-Flyme-A11-13
           path: ~/Eureka-A10-SukiSU-SUSFS-Flyme-A11-13.zip
+
+      - name: Upload log lỗi nếu biên dịch thất bại
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-failure-logs-a10
+          path: build.log
