@@ -59,7 +59,6 @@ jobs:
           for f in KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
             [ -f "$f" ] || continue
             sed -i 's|susfs_parse_priority_app_strings();|/* disabled */|g' "$f"
-            sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled */|g' "$f"
             sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
 
@@ -105,7 +104,7 @@ jobs:
           esac
           make O=out ARCH=arm64 "$DEFCONFIG"
           
-          # Cấu hình tổng hợp: Root/SUSFS + Fix mount GSI + Fix lỗi Netfilter/CONNMARK + Fix KPROBES
+          # Cấu hình tổng hợp: Root/SUSFS + Fix mount GSI + Fix lỗi Netfilter/CONNMARK + Fix Double Boot
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KPROBES -e HAVE_KPROBES -e KRETPROBES \
@@ -122,19 +121,19 @@ jobs:
             -e CGROUPS -e MEMCG -e CGROUP_SCHED \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
             -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_SUS_MAP \
+            -e KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_ENABLE_LOG \
             -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             -d KSU_SUSFS_PRIORITY_UID_FILTER \
-            -d KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_OPEN_REDIRECT \
             -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -d KSU_TAMPER_SYSCALL_TABLE \
             -d KSU_HACK_ARM64_BRANCH_LINK -d KPM \
             -e ZRAM -e ZSMALLOC -e SWAP \
             -e CRYPTO_LZ4 -e CRYPTO_ZSTD \
+            -e CC_OPTIMIZE_FOR_PERFORMANCE \
+            -d CC_OPTIMIZE_FOR_SIZE \
             -d SLUB_DEBUG -d DEBUG_FS \
-            -d CC_OPTIMIZE_FOR_PERFORMANCE \
-            -e CC_OPTIMIZE_FOR_SIZE \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN -d FTRACE
             
@@ -174,7 +173,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Eureka-${{ matrix.target }}-Android17
-          path: Eureka-*-Android17.zip
+          path: Eureka-*-Android-17.zip
           if-no-files-found: warn
 
       - name: Upload failure logs
