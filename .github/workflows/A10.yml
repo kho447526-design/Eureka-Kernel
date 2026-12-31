@@ -1,9 +1,6 @@
-name: Build Eureka kernel R15-Next (Separate A10 & A30 Zips)
+name: Build Eureka kernel R15-Next (Stable + SUSFS + 2GB RAM GSI Fix)
 
 on:
-  push:
-    branches:
-      - R15-Next
   workflow_dispatch:
     inputs:
       device:
@@ -27,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device || 'a10,a30')) }}
+        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
       - name: Checkout kernel source from 447523
@@ -110,7 +107,6 @@ jobs:
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
-          # Cấu hình tổng hợp: Root/SUSFS + Android 13-17 GSI + RAM 2GB + Fix Double Boot
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KPROBES -e HAVE_KPROBES -e KRETPROBES \
@@ -118,12 +114,6 @@ jobs:
             -e ANDROID_BINDERFS -e PSI \
             -e EROFS_FS -e EROFS_FS_ZIP \
             -e F2FS_FS -e EXT4_FS -e EXT4_FS_SECURITY \
-            -e SECURITY_SELINUX -e SECURITY_SELINUX_DEVELOP \
-            --set-val SECURITY_SELINUX_BOOTPARAM_VALUE 0 \
-            -d SECURITY_DEFEX \
-            -d INTEGRITY -d FIVE -d PROCA \
-            -d UH -d UH_RKP -d UH_LKMAUTH \
-            -d SAMSUNG_PRODUCT_SHIP \
             -e NETFILTER -e NETFILTER_ADVANCED \
             -e NF_CONNTRACK -e NF_CONNTRACK_MARK \
             -e NETFILTER_XT_CONNMARK \
@@ -165,18 +155,16 @@ jobs:
             KCFLAGS="-Wno-error" \
             Image dtbo.img dtb.img 2>&1 | tee build.log
 
-          # Dọn sạch file cũ trong AnyKernel3 và đóng gói riêng cho từng thiết bị
           rm -f AnyKernel3/Image AnyKernel3/dtbo.img AnyKernel3/dtb.img
           cp out/arch/arm64/boot/Image AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
-          sed -i -E 's|^do\.devicecheck=.*|do.devicecheck=0|' AnyKernel3/anykernel.sh
 
           UPPER_TARGET=$(echo "$TARGET" | tr '[:lower:]' '[:upper:]')
           (
             cd AnyKernel3
-            zip -r -q "../Eureka-${UPPER_TARGET}-Android-17.zip" .
+            zip -r -q "../Eureka-${UPPER_TARGET}-Android17.zip" .
           )
 
       - name: Show kernel version
@@ -188,21 +176,13 @@ jobs:
           echo "===== config ====="
           grep -E '^CONFIG_(KSU|KSU_SUSFS|KPROBES|OVERLAY_FS|NETFILTER_XT_CONNMARK|MEMCG|PSI|ANDROID_BINDERFS|EROFS_FS)=' out/.config || true
 
-      - name: Upload A10 zip
-        if: success() && matrix.target == 'a10'
+      - name: Upload zip
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-A10-Android-17
-          path: Eureka-A10-Android-17.zip
-          if-no-files-found: error
-
-      - name: Upload A30 zip
-        if: success() && matrix.target == 'a30'
-        uses: actions/upload-artifact@v4
-        with:
-          name: Eureka-A30-Android-17
-          path: Eureka-A30-Android-17.zip
-          if-no-files-found: error
+          name: Eureka-${{ matrix.target }}-Android17
+          path: Eureka-*-Android17.zip
+          if-no-files-found: warn
 
       - name: Upload failure logs
         if: failure()
