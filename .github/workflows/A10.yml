@@ -1,6 +1,9 @@
 name: Build Eureka kernel R15-Next (SukiSU-Nova + SUSFS + Fix Double Boot)
 
 on:
+  push:
+    branches:
+      - R15-Next
   workflow_dispatch:
     inputs:
       device:
@@ -12,6 +15,11 @@ on:
           - a10,a30
         required: true
         default: a10,a30
+      force_latest_sukisu:
+        description: "Tải SukiSU-Nova mới nhất (thay thế bản trong repo)"
+        type: boolean
+        required: true
+        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -54,22 +62,29 @@ jobs:
           dtc --version
 
       - name: Integrate SukiSU-Nova & Patch priority_uid_filter
+        env:
+          FORCE_LATEST: ${{ inputs.force_latest_sukisu || 'true' }}
         run: |
           set -euxo pipefail
-          rm -rf drivers/kernelsu KernelSU SukiSU-Nova
+          if [ "$FORCE_LATEST" = "true" ] || [ ! -d "drivers/kernelsu" ]; then
+            rm -rf drivers/kernelsu KernelSU SukiSU-Nova
 
-          # Clone trực tiếp từ GitHub chính thức để tránh lỗi URL/DNS
-          git clone --depth=1 -b builtin https://github.com SukiSU-Nova \
-            || git clone --depth=1 https://github.com SukiSU-Nova
+            GH_HOST="github.com"
+            REPO_OWNER="SukiSU-Nova"
+            REPO_NAME="SukiSU-Nova"
+            REPO_URL="https://${GH_HOST}/${REPO_OWNER}/${REPO_NAME}.git"
 
-          ln -sf "$(pwd)/SukiSU-Nova/kernel" drivers/kernelsu
+            git clone --depth=1 -b builtin "$REPO_URL" SukiSU-Nova \
+              || git clone --depth=1 -b main "$REPO_URL" SukiSU-Nova
 
-          # Đảm bảo drivers/Makefile và drivers/Kconfig đã liên kết kernelsu
-          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-          grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+            ln -sf "$(pwd)/SukiSU-Nova/kernel" drivers/kernelsu
+
+            grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+            grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+          fi
 
           # Vá xung đột priority_uid_filter với SUSFS
-          for f in drivers/kernelsu/manager/pkg_observer.c drivers/kernelsu/supercall/supercall.c; do
+          for f in drivers/kernelsu/manager/pkg_observer.c drivers/kernelsu/supercall/supercall.c KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
             [ -f "$f" ] || continue
             sed -i 's|susfs_parse_priority_app_strings();|/* disabled */|g' "$f"
             sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled */|g' "$f"
