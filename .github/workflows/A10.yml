@@ -1,4 +1,4 @@
-name: Build Eureka kernel R15-Next (Full Image+DTB+DTBO + Fix Double Boot)
+name: Build Eureka kernel R15-Next (Separate A10 & A30 Zips)
 
 on:
   push:
@@ -110,7 +110,7 @@ jobs:
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
-          # Cấu hình tổng hợp: Root/SUSFS + Android 13-17 GSI + RAM 2GB + Tắt Samsung Security gây Double Boot
+          # Cấu hình tổng hợp: Root/SUSFS + Android 13-17 GSI + RAM 2GB + Fix Double Boot
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KPROBES -e HAVE_KPROBES -e KRETPROBES \
@@ -165,7 +165,8 @@ jobs:
             KCFLAGS="-Wno-error" \
             Image dtbo.img dtb.img 2>&1 | tee build.log
 
-          # Giữ nguyên cả 3 file Image, dtbo.img, dtb.img để tương thích đầy đủ phần cứng A10/A30
+          # Dọn sạch file cũ trong AnyKernel3 và đóng gói riêng cho từng thiết bị
+          rm -f AnyKernel3/Image AnyKernel3/dtbo.img AnyKernel3/dtb.img
           cp out/arch/arm64/boot/Image AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
@@ -175,7 +176,7 @@ jobs:
           UPPER_TARGET=$(echo "$TARGET" | tr '[:lower:]' '[:upper:]')
           (
             cd AnyKernel3
-            zip -r -q "../Eureka-${UPPER_TARGET}-Android17.zip" .
+            zip -r -q "../Eureka-${UPPER_TARGET}-Android-17.zip" .
           )
 
       - name: Show kernel version
@@ -187,12 +188,20 @@ jobs:
           echo "===== config ====="
           grep -E '^CONFIG_(KSU|KSU_SUSFS|KPROBES|OVERLAY_FS|NETFILTER_XT_CONNMARK|MEMCG|PSI|ANDROID_BINDERFS|EROFS_FS)=' out/.config || true
 
-      - name: Upload zip
-        if: success()
+      - name: Upload A10 zip
+        if: success() && matrix.target == 'a10'
         uses: actions/upload-artifact@v4
         with:
-          name: Eureka-${{ matrix.target }}-Android17
-          path: Eureka-*-Android17.zip
+          name: Eureka-A10-Android-17
+          path: Eureka-A10-Android-17.zip
+          if-no-files-found: error
+
+      - name: Upload A30 zip
+        if: success() && matrix.target == 'a30'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Eureka-A30-Android-17
+          path: Eureka-A30-Android-17.zip
           if-no-files-found: error
 
       - name: Upload failure logs
