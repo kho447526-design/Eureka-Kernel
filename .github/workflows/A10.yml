@@ -1,4 +1,4 @@
-name: Build Eureka kernel R15-Next (SukiSU-Nova + SUSFS + Fix Double Boot)
+name: Build Eureka kernel R15-Next (Full Image+DTB+DTBO + Fix Double Boot)
 
 on:
   push:
@@ -15,11 +15,6 @@ on:
           - a10,a30
         required: true
         default: a10,a30
-      force_latest_sukisu:
-        description: "Tải SukiSU-Nova mới nhất (thay thế bản trong repo)"
-        type: boolean
-        required: true
-        default: true
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -32,10 +27,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
+        target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device || 'a10,a30')) }}
 
     steps:
-      - name: Checkout kernel source
+      - name: Checkout kernel source from 447523
         uses: actions/checkout@v4
         with:
           repository: kho447523-dotcom/Eureka-Kernel
@@ -43,7 +38,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install build tools + clang-18 + dtc
+      - name: Install tools + clang-18 + dtc
         run: |
           set -euxo pipefail
           sudo apt-get update
@@ -61,43 +56,20 @@ jobs:
           clang --version
           dtc --version
 
-      - name: Integrate SukiSU-Nova & Patch priority_uid_filter
-        env:
-          FORCE_LATEST: ${{ inputs.force_latest_sukisu || 'true' }}
+      - name: Patch KernelSU priority_uid_filter
         run: |
           set -euxo pipefail
-          if [ "$FORCE_LATEST" = "true" ] || [ ! -d "drivers/kernelsu" ]; then
-            rm -rf drivers/kernelsu KernelSU SukiSU-Nova
-
-            GH_HOST="github.com"
-            REPO_OWNER="SukiSU-Nova"
-            REPO_NAME="SukiSU-Nova"
-            REPO_URL="https://${GH_HOST}/${REPO_OWNER}/${REPO_NAME}.git"
-
-            git clone --depth=1 -b builtin "$REPO_URL" SukiSU-Nova \
-              || git clone --depth=1 -b main "$REPO_URL" SukiSU-Nova
-
-            ln -sf "$(pwd)/SukiSU-Nova/kernel" drivers/kernelsu
-
-            grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
-            grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
-          fi
-
-          # Vá xung đột priority_uid_filter với SUSFS
-          for f in drivers/kernelsu/manager/pkg_observer.c drivers/kernelsu/supercall/supercall.c KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
+          for f in KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
             [ -f "$f" ] || continue
             sed -i 's|susfs_parse_priority_app_strings();|/* disabled */|g' "$f"
             sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled */|g' "$f"
             sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
 
-          test -d drivers/kernelsu || { echo "ERROR: drivers/kernelsu missing" >&2; exit 1; }
-          ls -la drivers/kernelsu/
-
       - name: Disable volume key spam log
         run: |
           set -euxo pipefail
-          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ SukiSU-Nova/ 2>/dev/null || true)
+          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ KernelSU/ 2>/dev/null || true)
           echo "Files: $FILES"
           for f in $FILES; do
             sed -i '/pr_info.*volume_pressed_count/d' "$f"
@@ -138,7 +110,7 @@ jobs:
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
-          # Cấu hình tổng hợp: SukiSU-Nova + SUSFS + Android 13-17 GSI + RAM 2GB + Fix Double Boot
+          # Cấu hình tổng hợp: Root/SUSFS + Android 13-17 GSI + RAM 2GB + Tắt Samsung Security gây Double Boot
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KPROBES -e HAVE_KPROBES -e KRETPROBES \
@@ -146,6 +118,12 @@ jobs:
             -e ANDROID_BINDERFS -e PSI \
             -e EROFS_FS -e EROFS_FS_ZIP \
             -e F2FS_FS -e EXT4_FS -e EXT4_FS_SECURITY \
+            -e SECURITY_SELINUX -e SECURITY_SELINUX_DEVELOP \
+            --set-val SECURITY_SELINUX_BOOTPARAM_VALUE 0 \
+            -d SECURITY_DEFEX \
+            -d INTEGRITY -d FIVE -d PROCA \
+            -d UH -d UH_RKP -d UH_LKMAUTH \
+            -d SAMSUNG_PRODUCT_SHIP \
             -e NETFILTER -e NETFILTER_ADVANCED \
             -e NF_CONNTRACK -e NF_CONNTRACK_MARK \
             -e NETFILTER_XT_CONNMARK \
@@ -157,19 +135,19 @@ jobs:
             -e CGROUPS -e MEMCG -e CGROUP_SCHED -e CGROUP_FREEZER -e CGROUP_BPF -e BPF_SYSCALL \
             -e KSU_SUSFS_SUS_PATH -e KSU_SUSFS_SUS_KSTAT \
             -e KSU_SUSFS_SPOOF_UNAME -e KSU_SUSFS_SUS_MAP \
-            -d KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_ENABLE_LOG \
             -d KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS \
             -d KSU_SUSFS_PRIORITY_UID_FILTER \
+            -d KSU_SUSFS_SUS_MOUNT \
             -d KSU_SUSFS_OPEN_REDIRECT \
             -d KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
             -d KSU_TAMPER_SYSCALL_TABLE \
             -d KSU_HACK_ARM64_BRANCH_LINK -d KPM \
             -e ZRAM -e ZSMALLOC -e SWAP \
             -e CRYPTO_LZ4 -e CRYPTO_ZSTD \
+            -d SLUB_DEBUG -d DEBUG_FS \
             -d CC_OPTIMIZE_FOR_PERFORMANCE \
             -e CC_OPTIMIZE_FOR_SIZE \
-            -d SLUB_DEBUG -d DEBUG_FS \
             -d LTO_CLANG \
             -d DEBUG_KERNEL -d KASAN -d FTRACE
 
@@ -187,10 +165,12 @@ jobs:
             KCFLAGS="-Wno-error" \
             Image dtbo.img dtb.img 2>&1 | tee build.log
 
+          # Giữ nguyên cả 3 file Image, dtbo.img, dtb.img để tương thích đầy đủ phần cứng A10/A30
           cp out/arch/arm64/boot/Image AnyKernel3/
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/
           cp out/arch/arm64/boot/dtb.img AnyKernel3/
           sed -i -E 's|^supported\.versions=.*|supported.versions=13,14,15,16,17|' AnyKernel3/anykernel.sh
+          sed -i -E 's|^do\.devicecheck=.*|do.devicecheck=0|' AnyKernel3/anykernel.sh
 
           UPPER_TARGET=$(echo "$TARGET" | tr '[:lower:]' '[:upper:]')
           (
