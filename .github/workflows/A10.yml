@@ -1,4 +1,4 @@
-name: Build Eureka kernel R15-Next (Stable + SUSFS + Fix Double Boot)
+name: Build Eureka kernel R15-Next (SukiSU-Nova + SUSFS + Fix Double Boot)
 
 on:
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
         target: ${{ fromJSON(inputs.device == 'a10,a30' && '["a10","a30"]' || format('["{0}"]', inputs.device)) }}
 
     steps:
-      - name: Checkout kernel source from 447523
+      - name: Checkout kernel source
         uses: actions/checkout@v4
         with:
           repository: kho447523-dotcom/Eureka-Kernel
@@ -35,7 +35,7 @@ jobs:
           submodules: recursive
           fetch-depth: 1
 
-      - name: Install tools + clang-18 + dtc
+      - name: Install build tools + clang-18 + dtc
         run: |
           set -euxo pipefail
           sudo apt-get update
@@ -53,19 +53,36 @@ jobs:
           clang --version
           dtc --version
 
-      - name: Patch KernelSU priority_uid_filter
+      - name: Integrate SukiSU-Nova & Patch priority_uid_filter
         run: |
           set -euxo pipefail
-          for f in KernelSU/kernel/manager/pkg_observer.c KernelSU/kernel/supercall/supercall.c; do
+          rm -rf drivers/kernelsu KernelSU SukiSU-Nova
+
+          # Clone trực tiếp từ GitHub chính thức để tránh lỗi URL/DNS
+          git clone --depth=1 -b builtin https://github.com SukiSU-Nova \
+            || git clone --depth=1 https://github.com SukiSU-Nova
+
+          ln -sf "$(pwd)/SukiSU-Nova/kernel" drivers/kernelsu
+
+          # Đảm bảo drivers/Makefile và drivers/Kconfig đã liên kết kernelsu
+          grep -q "kernelsu" drivers/Makefile || echo 'obj-$(CONFIG_KSU) += kernelsu/' >> drivers/Makefile
+          grep -q "kernelsu/Kconfig" drivers/Kconfig || sed -i '/endmenu/i source "drivers/kernelsu/Kconfig"' drivers/Kconfig
+
+          # Vá xung đột priority_uid_filter với SUSFS
+          for f in drivers/kernelsu/manager/pkg_observer.c drivers/kernelsu/supercall/supercall.c; do
             [ -f "$f" ] || continue
             sed -i 's|susfs_parse_priority_app_strings();|/* disabled */|g' "$f"
+            sed -i 's|case CMD_SUSFS_SET_PRIORITY_UID_FILTER:|/* disabled */|g' "$f"
             sed -i 's|susfs_set_priority_uid_filter(arg);|/* disabled */|g' "$f"
           done
+
+          test -d drivers/kernelsu || { echo "ERROR: drivers/kernelsu missing" >&2; exit 1; }
+          ls -la drivers/kernelsu/
 
       - name: Disable volume key spam log
         run: |
           set -euxo pipefail
-          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ KernelSU/ 2>/dev/null || true)
+          FILES=$(grep -rl 'volume_pressed_count' drivers/ kernel/ SukiSU-Nova/ 2>/dev/null || true)
           echo "Files: $FILES"
           for f in $FILES; do
             sed -i '/pr_info.*volume_pressed_count/d' "$f"
@@ -106,7 +123,7 @@ jobs:
 
           make O=out ARCH=arm64 "$DEFCONFIG"
 
-          # Cấu hình tổng hợp: Root/SUSFS + Android 13-17 GSI + RAM 2GB + Fix Double Boot
+          # Cấu hình tổng hợp: SukiSU-Nova + SUSFS + Android 13-17 GSI + RAM 2GB + Fix Double Boot
           scripts/config --file out/.config \
             -e KSU -e KSU_SUSFS \
             -e KPROBES -e HAVE_KPROBES -e KRETPROBES \
