@@ -565,12 +565,14 @@ if susfs_lsm.exists():
 """, encoding="utf-8")
     print("Stubbed susfs/lsm_hook.c")
 
-# Xóa static_assert trong susfs_kstat.c
+# Vô hiệu hóa susfs/susfs_kstat.c (không có statx / __NR_statx trên 4.4)
 sk = pathlib.Path("KernelSU-Next/kernel/susfs/susfs_kstat.c")
 if sk.exists():
-    sk_text = sk.read_text(encoding="utf-8")
-    sk_text = re.sub(r'^\s*static_assert\([^;]+;\s*$', '/* static_assert removed for 4.4 */', sk_text, flags=re.MULTILINE)
-    sk.write_text(sk_text, encoding="utf-8")
-    print("Patched susfs_kstat.c for 4.4")
+    sk.write_text("""#include <linux/kernel.h>
+#include <linux/module.h>
+#include "../ksu_4_4_compat.h"
+/* Disabled on Linux 4.4: no statx / __NR_statx */
+""", encoding="utf-8")
+    print("Stubbed susfs/susfs_kstat.c")
 
 print("KernelSU 4.4 compat patch applied")
