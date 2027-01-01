@@ -1,0 +1,6 @@
+id=susfs_guard_lkm
+name=SUSFS Guard LKM for KernelSU-Next
+version=2.3.0
+versionCode=2300
+author=KernelSU-Next
+description=Load the SUSFS LKM built with KernelSU-Next v3.5.0.
