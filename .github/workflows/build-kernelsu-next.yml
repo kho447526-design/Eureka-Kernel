@@ -75,8 +75,8 @@ jobs:
           clang --version
           llvm-nm --version
           ld.lld --version       
-          
-      - name: Integrate KernelSU-Next v3.5.0
+
+                - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
           KSU_REPO="https://github.com""/KernelSU-Next/KernelSU-Next.git"
@@ -111,8 +111,21 @@ jobs:
           #include <linux/poll.h>
           #include <linux/slab.h>
           #include <linux/cred.h>
+          #include <linux/atomic.h>
+          #include <linux/seccomp.h>
+          #include <asm/unistd.h>
           #include <asm/pgtable.h>
           #include <asm/cacheflush.h>
+
+          #ifndef SECCOMP_ARCH_NATIVE_NR
+          #ifdef __NR_syscalls
+          #define SECCOMP_ARCH_NATIVE_NR __NR_syscalls
+          #else
+          #define SECCOMP_ARCH_NATIVE_NR 512
+          #endif
+          #endif
+
+          typedef atomic_t refcount_t;
 
           typedef unsigned int __poll_t;
 
@@ -305,8 +318,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
-
-
+                
       - name: Configure kernel
         env:
           TARGET: ${{ matrix.target }}
