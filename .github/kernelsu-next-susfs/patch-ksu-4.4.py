@@ -405,4 +405,36 @@ if al.exists():
     )
     al.write_text(al_text, encoding="utf-8")
 
+ap = ksu_dir / "policy/app_profile.c"
+if ap.exists():
+    ap_text = ap.read_text(encoding="utf-8")
+
+    # 1. group_info->gid[i] không tồn tại trên 4.4
+    ap_text = re.sub(
+        r'^\s*group_info->gid\[i\]\s*=\s*kgid;\s*$',
+        '        /* 4.4: group_info->gid[] not present */',
+        ap_text, flags=re.MULTILINE
+    )
+    ap_text = ap_text.replace("group_info->gid[i]", "GROUP_AT(group_info, i)")
+
+    # 2. current->seccomp.filter_count không tồn tại trên 4.4
+    ap_text = re.sub(
+        r'^\s*atomic_set\(&current->seccomp\.filter_count,\s*0\);\s*$',
+        '    /* 4.4: seccomp.filter_count not present */',
+        ap_text, flags=re.MULTILINE
+    )
+    ap_text = re.sub(
+        r'^\s*atomic_inc\(&current->seccomp\.filter_count\);\s*$',
+        '    /* 4.4: seccomp.filter_count not present */',
+        ap_text, flags=re.MULTILINE
+    )
+    ap_text = re.sub(
+        r'^\s*atomic_dec\(&current->seccomp\.filter_count\);\s*$',
+        '    /* 4.4: seccomp.filter_count not present */',
+        ap_text, flags=re.MULTILINE
+    )
+
+    ap.write_text(ap_text, encoding="utf-8")
+    print("app_profile.c 4.4 compat applied")
+
 print("KernelSU 4.4 compat patch applied")
