@@ -80,7 +80,7 @@ jobs:
         run: |
           set -euxo pipefail
           git clone --depth 1 --branch v3.5.0 \
-            https://github.com KernelSU-Next
+            https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
           test "$(git -C KernelSU-Next rev-parse HEAD)" = \
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
           test -f KernelSU-Next/kernel/Kconfig
