@@ -498,8 +498,7 @@ if rules.exists():
 #include "../ksu_4_4_compat.h"
 #include "sepolicy.h"
 
-/* Linux 4.4 SELinux does not have struct selinux_state / selinux_policy.
- * Dynamic policy replacement is disabled on this kernel. */
+/* Linux 4.4: dynamic policy replacement disabled */
 
 int ksu_apply_sepolicy(void *new_pol, void *old_pol)
 {
@@ -521,5 +520,37 @@ int ksu_load_sepolicy(void)
 }
 """, encoding="utf-8")
     print("selinux/rules.c 4.4 compat applied")
+
+sp = ksu_dir / "selinux/sepolicy.c"
+if sp.exists():
+    sp.write_text("""#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+
+#include "../ksu_4_4_compat.h"
+#include "sepolicy.h"
+
+/* Linux 4.4: sepolicy dynamic patching disabled (policydb layout differs) */
+
+int ksu_apply_sepolicy(void *new_pol, void *old_pol)
+{
+    return -EOPNOTSUPP;
+}
+
+int ksu_load_sepolicy(void)
+{
+    return 0;
+}
+
+void ksu_free_sepolicy(void *pol)
+{
+}
+
+void *ksu_dup_sepolicy(void *pol)
+{
+    return NULL;
+}
+""", encoding="utf-8")
+    print("selinux/sepolicy.c 4.4 compat applied")
 
 print("KernelSU 4.4 compat patch applied")
