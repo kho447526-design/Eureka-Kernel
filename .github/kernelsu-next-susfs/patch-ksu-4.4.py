@@ -386,6 +386,12 @@ stubs = {
 /* Disabled on Linux 4.4: fsnotify_ops struct differs completely */
 """,
     "feature/adb_root.c": "/* disabled on 4.4 */\n",
+    "feature/selinux_hide.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+#include "../ksu_4_4_compat.h"
+/* Disabled on Linux 4.4: selinux_state/current_sid not present */
+""",
     "sulog/event.c": "/* disabled on 4.4 */\n",
     "sulog/ksu.c": "/* disabled on 4.4 */\n",
     "selinux/selinux.c": """#include <linux/kernel.h>
