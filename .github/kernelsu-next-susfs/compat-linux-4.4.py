@@ -29,19 +29,25 @@ text = re.sub(r'\bhlist_for_each_entry\s*\(', 'list_for_each_entry(', text)
 text = re.sub(r'\bhlist_entry\s*\(', 'list_entry(', text)
 text = re.sub(r'\bhead->first\b', 'head->next', text)
 
-# Sửa lỗi pprev và list.list.pprev
-text = re.sub(r'hook->list(?:\.list)?\.pprev\s*=\s*&head->next\s*;',
-              'hook->list.prev = head;', text)
+# 4. Xóa dòng gán .prev / .pprev tay (list_add_tail tự nối danh sách)
+text = re.sub(r'^\s*hook->list(?:\.list)?\.(?:prev|pprev)\s*=\s*[^;]+;\s*$',
+              '/* 4.4: list_add_tail handles prev/next */', text, flags=re.MULTILINE)
+text = re.sub(r'^\s*hook->prev\s*=\s*[^;]+;\s*$',
+              '/* 4.4: list_add_tail handles prev/next */', text, flags=re.MULTILINE)
+text = re.sub(r'^\s*hook->pprev\s*=\s*[^;]+;\s*$',
+              '/* 4.4: list_add_tail handles prev/next */', text, flags=re.MULTILINE)
 
-# 4. Xóa dòng gán .lsm (không có trên kernel 4.4)
+# 5. Xóa dòng gán .lsm (không có trên kernel 4.4)
 text = re.sub(r'^\s*(?:hook|entry)->list\.lsm\s*=\s*[^;]+;\s*$',
               '/* 4.4: no .lsm field */', text, flags=re.MULTILINE)
+text = re.sub(r'^\s*(?:hook|entry)->lsm\s*=\s*[^;]+;\s*$',
+              '/* 4.4: no .lsm field */', text, flags=re.MULTILINE)
 
-# 5. hlist_head -> list_head
+# 6. hlist_head -> list_head
 text = text.replace("HLIST_HEAD(", "LIST_HEAD(")
 text = text.replace("struct hlist_head", "struct list_head")
 
-# 6. hlist add/del -> list add/del
+# 7. hlist add/del -> list add/del
 text = text.replace("hlist_add_head_rcu", "list_add_tail_rcu")
 text = text.replace("hlist_add_head", "list_add_tail")
 text = text.replace("hlist_del_rcu", "list_del_rcu")
