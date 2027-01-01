@@ -1,212 +1,306 @@
-#!/usr/bin/env python3
-import sys
-from pathlib import Path
+import pathlib
+import re
 
+ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-if len(sys.argv) != 2:
-    raise SystemExit("usage: compat-linux-4.4.py PATH_TO_LSM_HOOK_C")
+compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
+#define __KSU_LINUX_4_4_COMPAT_H
 
-path = Path(sys.argv[1])
-source = path.read_text()
+#include <linux/version.h>
+#include <linux/compiler.h>
+#include <linux/module.h>
+#include <linux/uaccess.h>
+#include <linux/sched.h>
+#include <linux/mm.h>
+#include <linux/vmalloc.h>
+#include <linux/fs.h>
+#include <linux/file.h>
+#include <linux/mount.h>
+#include <linux/dcache.h>
+#include <linux/path.h>
+#include <linux/poll.h>
+#include <linux/slab.h>
+#include <linux/cred.h>
+#include <linux/atomic.h>
+#include <linux/refcount.h>
+#include <linux/seccomp.h>
+#include <asm/unistd.h>
+#include <asm/pgtable.h>
+#include <asm/cacheflush.h>
 
-if "ksu_lsm_hook_legacy" in source:
-    raise SystemExit(f"{path} already contains the Linux 4.4 compatibility path")
-
-helper = r'''#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
-static int ksu_lsm_hook_legacy(struct ksu_lsm_hook *hook, void *target)
+static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
 {
-    unsigned long heads_addr;
-    unsigned long heads_size = sizeof(struct security_hook_heads);
-    struct list_head *head;
-    struct list_head *head_end;
-    struct security_hook_list *entry;
-    struct security_hook_list *selected_entry = NULL;
-    struct list_head *selected_head = NULL;
-    void **selected_slot = NULL;
-    void *selected_origin = NULL;
-    bool inserted = false;
-    int ret;
-
-    heads_addr = find_kernel_symbol_exact("security_hook_heads");
-    if (!heads_addr) {
-        pr_err("lsm_hook: failed to resolve security_hook_heads\n");
-        return -ENOENT;
-    }
-    if (!kallsyms_lookup_size_offset(heads_addr, &heads_size, NULL))
-        pr_warn("lookup head size failed\n");
-
-    head = (struct list_head *)heads_addr;
-    head_end = (struct list_head *)(heads_addr + heads_size);
-    for (; head < head_end; head++) {
-        list_for_each_entry (entry, head, list) {
-            void **slot = (void **)((char *)entry + hook->hook_offset);
-            void *current_origin = READ_ONCE(*slot);
-            int i;
-
-            for (i = 0; i < ksu_lsm_hook_count; i++) {
-                if (ksu_lsm_hook_entries[i].hook->replacement == current_origin) {
-                    current_origin = ksu_lsm_hook_entries[i].hook->original;
-                    break;
-                }
-            }
-            if (current_origin == hook->replacement)
-                return -EALREADY;
-            if (current_origin == target) {
-                selected_entry = entry;
-                selected_slot = slot;
-                selected_origin = current_origin;
-                break;
-            }
-        }
-
-        if (!selected_entry)
-            continue;
-        if (hook->offset) {
-            head += hook->offset;
-            if (head < (struct list_head *)heads_addr || head >= head_end)
-                return -EINVAL;
-
-            list_for_each_entry (entry, head, list) {
-                void **slot = (void **)((char *)entry + hook->hook_offset);
-
-                if (READ_ONCE(*slot) == hook->replacement)
-                    return -EALREADY;
-            }
-
-            if (!list_empty(head)) {
-                selected_entry = list_first_entry(head, struct security_hook_list, list);
-                selected_slot = (void **)((char *)selected_entry + hook->hook_offset);
-                selected_origin = READ_ONCE(*selected_slot);
-            } else {
-                selected_entry = &hook->list;
-                selected_head = head;
-                hook->list.head = head;
-                *(void **)((char *)selected_entry + hook->hook_offset) = hook->replacement;
-                selected_origin = NULL;
-                inserted = true;
-            }
-        }
-        break;
-    }
-
-    if (!selected_entry) {
-        pr_err("lsm_hook: target %s not found in head %s\n", hook->target_name,
-               hook->head_name ?: "unknown");
-        return -ENOENT;
-    }
-
-    ret = ksu_lsm_hook_track(hook);
-    if (ret)
-        return ret;
-
-    if (inserted) {
-        list_add_rcu(&hook->list.list, selected_head);
-    } else {
-        ret = ksu_lsm_hook_patch_slot(selected_slot, hook->replacement);
-        if (ret) {
-            ksu_lsm_hook_untrack(hook);
-            return -EFAULT;
-        }
-    }
-
-    hook->entry = selected_entry;
-    hook->original = selected_origin;
-    return 0;
+    void *ret;
+    if (size <= PAGE_SIZE)
+        return kmalloc(size, flags);
+    ret = kmalloc(size, flags | __GFP_NOWARN | __GFP_NORETRY);
+    if (!ret)
+        ret = __vmalloc(size, flags, PAGE_KERNEL);
+    return ret;
 }
+
+static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
+{
+    if (size != 0 && n > (~(size_t)0) / size)
+        return NULL;
+    return ksu_kvmalloc(n * size, flags);
+}
+
+#ifndef kvmalloc
+#define kvmalloc(size, flags) ksu_kvmalloc(size, flags)
+#endif
+#ifndef kvzalloc
+#define kvzalloc(size, flags) ksu_kvmalloc(size, (flags) | __GFP_ZERO)
+#endif
+#ifndef kvmalloc_array
+#define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
 #endif
 
-'''
-
-declarations = '''#else
-    unsigned long heads_addr;
-    struct hlist_head *head;
-    struct security_hook_list *selected_entry = NULL;
-    void **selected_slot = NULL;
-    void *selected_origin = NULL;
-#endif'''
-replacement_declarations = '''#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
-    struct list_head *head;
-    struct security_hook_list *selected_entry = NULL;
-    void **selected_slot = NULL;
-    void *selected_origin = NULL;
+#ifndef SECCOMP_ARCH_NATIVE_NR
+#ifdef __NR_syscalls
+#define SECCOMP_ARCH_NATIVE_NR __NR_syscalls
 #else
-    unsigned long heads_addr;
-    struct hlist_head *head;
-    struct security_hook_list *selected_entry = NULL;
-    void **selected_slot = NULL;
-    void *selected_origin = NULL;
-#endif'''
-if source.count(declarations) != 1:
-    raise SystemExit("could not uniquely locate the legacy hook declarations")
-source = source.replace(declarations, replacement_declarations, 1)
+#define SECCOMP_ARCH_NATIVE_NR 512
+#endif
+#endif
 
-hook_marker = "int ksu_lsm_hook(struct ksu_lsm_hook *hook)\n{"
-if source.count(hook_marker) != 1:
-    raise SystemExit("could not uniquely locate ksu_lsm_hook()")
-source = source.replace(hook_marker, helper + hook_marker, 1)
+typedef unsigned int __poll_t;
 
-hook_branch = '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-    if (!scalls_addr) {'''
-if source.count(hook_branch) != 1:
-    raise SystemExit("could not uniquely locate the modern LSM hook branch")
+#ifndef EPOLLIN
+#define EPOLLIN POLLIN
+#endif
+#ifndef EPOLLPRI
+#define EPOLLPRI POLLPRI
+#endif
+#ifndef EPOLLOUT
+#define EPOLLOUT POLLOUT
+#endif
+#ifndef EPOLLERR
+#define EPOLLERR POLLERR
+#endif
+#ifndef EPOLLHUP
+#define EPOLLHUP POLLHUP
+#endif
+#ifndef EPOLLNVAL
+#define EPOLLNVAL POLLNVAL
+#endif
+#ifndef EPOLLRDNORM
+#define EPOLLRDNORM POLLRDNORM
+#endif
+#ifndef EPOLLRDBAND
+#define EPOLLRDBAND POLLRDBAND
+#endif
+#ifndef EPOLLWRNORM
+#define EPOLLWRNORM POLLWRNORM
+#endif
+#ifndef EPOLLWRBAND
+#define EPOLLWRBAND POLLWRBAND
+#endif
+#ifndef EPOLLMSG
+#define EPOLLMSG POLLMSG
+#endif
+#ifndef EPOLLRDHUP
+#define EPOLLRDHUP POLLRDHUP
+#endif
 
-target_log = '''    pr_info("target: 0x%lx %pSb\\n", (unsigned long)target, target);
+#ifndef __nocfi
+#define __nocfi
+#endif
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)'''
-if source.count(target_log) != 1:
-    raise SystemExit("could not uniquely locate the LSM hook implementation branches")
-source = source.replace(
-    target_log,
-    '''    pr_info("target: 0x%lx %pSb\\n", (unsigned long)target, target);
+#ifndef fallthrough
+#define fallthrough __attribute__((__fallthrough__))
+#endif
 
-#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
-    ret = ksu_lsm_hook_legacy(hook, target);
-    if (ret)
-        goto out_unlock;
-#elif LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)''',
-    1,
-)
+#ifndef untagged_addr
+#define untagged_addr(addr) (addr)
+#endif
 
-unhook_marker = "void ksu_lsm_unhook(struct ksu_lsm_hook *hook)\n{\n    void **slot;"
-if source.count(unhook_marker) != 1:
-    raise SystemExit("could not uniquely locate ksu_lsm_unhook()")
-source = source.replace(
-    unhook_marker,
-    "void ksu_lsm_unhook(struct ksu_lsm_hook *hook)\n{\n"
-    "    void **slot;\n"
-    "    bool inserted = false;",
-    1,
-)
+#ifndef TWA_RESUME
+#define TWA_RESUME true
+#endif
 
-unhook_branch = '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-    slot = (void **)((char *)hook->entry + hook->hook_offset);
-#else
-    if (hook->entry == &hook->list) {'''
-unhook_branch_replacement = '''#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 12, 0)
-    slot = (void **)((char *)hook->entry + hook->hook_offset);
-#elif LINUX_VERSION_CODE < KERNEL_VERSION(4, 10, 0)
-    if (hook->entry == &hook->list && !hook->original) {
-        list_del_rcu(&hook->list.list);
-        inserted = true;
-    } else {
-        slot = (void **)((char *)hook->entry + hook->hook_offset);
+#ifndef ktime_get_boottime_ns
+#define ktime_get_boottime_ns() ktime_to_ns(ktime_get_boottime())
+#endif
+
+#ifndef strscpy
+#define strscpy(dst, src, size) strlcpy(dst, src, size)
+#endif
+
+#ifndef __user
+#define __user
+#endif
+
+typedef pgd_t p4d_t;
+#define p4d_offset(pgd, addr) (pgd)
+#define p4d_none(p4d) (0)
+#define p4d_bad(p4d) (0)
+
+#ifndef __pte_to_phys
+#define __pte_to_phys(pte) (pte_pfn(pte) << PAGE_SHIFT)
+#endif
+
+#ifndef copy_to_kernel_nofault
+#define copy_to_kernel_nofault(dst, src, size) probe_kernel_write(dst, src, size)
+#endif
+
+#ifndef __flush_icache_range
+#define __flush_icache_range(start, end) flush_icache_range(start, end)
+#endif
+
+static inline void fsnotify_wait_marks_destroyed(void) { }
+
+static inline int security_inode_init_security_anon(struct inode *inode,
+                                                    const struct qstr *name,
+                                                    const struct inode *context_inode)
+{
+    return 0;
+}
+
+static inline struct file *alloc_file_pseudo(struct inode *inode,
+                                             struct vfsmount *mnt,
+                                             const char *name,
+                                             int flags,
+                                             const struct file_operations *fops)
+{
+    struct path path;
+    struct qstr this = QSTR_INIT(name, strlen(name));
+    struct file *file;
+    fmode_t mode = OPEN_FMODE(flags);
+
+    path.dentry = d_alloc_pseudo(mnt->mnt_sb, &this);
+    if (!path.dentry)
+        return ERR_PTR(-ENOMEM);
+    path.mnt = mntget(mnt);
+    d_instantiate(path.dentry, inode);
+
+    file = alloc_file(&path, mode, fops);
+    if (IS_ERR(file)) {
+        path_put(&path);
+        return file;
     }
-#else
-    if (hook->entry == &hook->list) {'''
-if source.count(unhook_branch) != 1:
-    raise SystemExit("could not uniquely locate the legacy unhook branch")
-source = source.replace(unhook_branch, unhook_branch_replacement, 1)
+    file->f_flags = flags;
+    return file;
+}
 
-unhook_start = source.index(unhook_marker.split("\n")[0])
-unhook = source[unhook_start:]
-restore_call = "    if (ksu_lsm_hook_patch_slot(slot, hook->original)) {"
-if unhook.count(restore_call) != 1:
-    raise SystemExit("could not uniquely locate the unhook restore call")
-unhook = unhook.replace(
-    restore_call,
-    "    if (!inserted && ksu_lsm_hook_patch_slot(slot, hook->original)) {",
-    1,
-)
-source = source[:unhook_start] + unhook
+#endif
+"""
+(ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-path.write_text(source)
+sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
+
+for path in ksu_dir.rglob("*"):
+    if path.suffix not in (".c", ".h") or path.name == "ksu_4_4_compat.h":
+        continue
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    orig = text
+
+    text = sched_re.sub("#include <linux/sched.h>", text)
+    text = text.replace("#include <uapi/linux/mount.h>", "#include <linux/mount.h>")
+
+    if path.suffix == ".c" and '#include "ksu_4_4_compat.h"' not in text:
+        rel_depth = len(path.relative_to(ksu_dir).parts) - 1
+        prefix = "../" * rel_depth if rel_depth > 0 else ""
+        inc_line = f'#include "{prefix}ksu_4_4_compat.h"\n'
+        text = inc_line + text
+
+    text = text.replace("get_fs_pwd(current->fs, &pwd)", "path_get(&current->fs->pwd); pwd = current->fs->pwd")
+    text = text.replace("in_compat_syscall()", "is_compat_task()")
+
+    if text != orig:
+        path.write_text(text, encoding="utf-8")
+
+fw = ksu_dir / "infra/file_wrapper.c"
+if fw.exists():
+    fw_text = fw.read_text(encoding="utf-8")
+    fw_text = fw_text.replace("return orig->f_op->iopoll(kiocb, spin);", "return -EOPNOTSUPP;")
+
+    def disable_func(src, func_name):
+        m = re.search(rf'^[ \t]*static\b[^\n;]*\b{func_name}\s*\(', src, flags=re.MULTILINE)
+        if not m:
+            return src
+        line_start = m.start()
+        brace_start = src.find("{", m.end())
+        depth = 0
+        pos = brace_start
+        while pos < len(src):
+            if src[pos] == "{":
+                depth += 1
+            elif src[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[:line_start] + "#if 0\n" + src[line_start:pos+1] + "\n#endif\n" + src[pos+1:]
+            pos += 1
+        return src
+
+    for fn in ["ksu_wrapper_iopoll", "ksu_wrapper_iterate_shared",
+               "ksu_wrapper_copy_file_range", "ksu_wrapper_remap_file_range",
+               "ksu_wrapper_fadvise"]:
+        fw_text = disable_func(fw_text, fn)
+
+    unsupported_ops = r'(iopoll|iterate_shared|mmap_supported_flags|copy_file_range|remap_file_range|fadvise)'
+    fw_text = re.sub(rf'\bp->ops\.{unsupported_ops}\s*=[^;]+;', '', fw_text, flags=re.DOTALL)
+    fw_text = re.sub(rf'^\s*\.{unsupported_ops}\s*=.*$', '', fw_text, flags=re.MULTILINE)
+    fw.write_text(fw_text, encoding="utf-8")
+
+pkg = ksu_dir / "manager/pkg_observer.c"
+if pkg.exists():
+    pkg_text = pkg.read_text(encoding="utf-8")
+    wrapper_code = """
+static int ksu_handle_event_4_4(struct fsnotify_group *group,
+                                struct inode *inode,
+                                struct fsnotify_mark *inode_mark,
+                                struct fsnotify_mark *vfsmount_mark,
+                                u32 mask, void *data, int data_type,
+                                const unsigned char *file_name, u32 cookie)
+{
+    struct qstr qname = QSTR_INIT(file_name ? (const char *)file_name : "",
+                                  file_name ? strlen((const char *)file_name) : 0);
+    struct inode *dir = (data_type == FSNOTIFY_EVENT_INODE) ? (struct inode *)data : NULL;
+    return ksu_handle_inode_event(inode_mark, mask, dir, inode, file_name ? &qname : NULL, cookie);
+}
+
+static void ksu_freeing_mark_4_4(struct fsnotify_mark *mark, struct fsnotify_group *group)
+{
+    ksu_free_mark(mark);
+}
+"""
+    pkg_text = re.sub(
+        r'(static\s+const\s+struct\s+fsnotify_ops\s+\w+\s*=\s*\{)',
+        wrapper_code + r'\n\1',
+        pkg_text,
+        count=1,
+    )
+    pkg_text = re.sub(
+        r'\.handle_inode_event\s*=\s*ksu_handle_inode_event\s*,',
+        '.handle_event = ksu_handle_event_4_4,',
+        pkg_text,
+    )
+    pkg_text = re.sub(
+        r'\.free_mark\s*=\s*ksu_free_mark\s*,',
+        '.freeing_mark = ksu_freeing_mark_4_4,',
+        pkg_text,
+    )
+    pkg_text = re.sub(
+        r'fsnotify_init_mark\(\s*([^,]+)\s*,\s*[^)]+\s*\)',
+        r'fsnotify_init_mark(\1, ksu_free_mark)',
+        pkg_text,
+    )
+    pkg_text = re.sub(
+        r'fsnotify_add_inode_mark\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)',
+        r'fsnotify_add_mark(\1, g, \2, NULL, \3)',
+        pkg_text,
+    )
+    pkg.write_text(pkg_text, encoding="utf-8")
+
+al = ksu_dir / "policy/allowlist.c"
+if al.exists():
+    al_text = al.read_text(encoding="utf-8")
+    al_text = re.sub(
+        r'kernel_write\((\w+)\s*,\s*&([^,]+)\s*,',
+        r'kernel_write(\1, (const char *)&\2,',
+        al_text,
+    )
+    al.write_text(al_text, encoding="utf-8")
+
+print("KernelSU 4.4 compat patch applied")
