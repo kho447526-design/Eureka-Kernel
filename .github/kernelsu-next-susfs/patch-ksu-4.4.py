@@ -242,6 +242,13 @@ static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
 #ifndef kvmalloc_array
 #define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
 #endif
+#ifndef kvcalloc
+static inline void *ksu_kvcalloc(size_t n, size_t size, gfp_t flags)
+{
+    return ksu_kvmalloc_array(n, size, (flags) | __GFP_ZERO);
+}
+#define kvcalloc(n, size, flags) ksu_kvcalloc(n, size, flags)
+#endif
 
 #ifndef SECCOMP_ARCH_NATIVE_NR
 #ifdef __NR_syscalls
