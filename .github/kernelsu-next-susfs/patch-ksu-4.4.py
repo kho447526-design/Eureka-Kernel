@@ -3,7 +3,6 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Tạo compat header đầy đủ
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -333,7 +332,6 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-# 2. Tự động vá include cho tất cả file
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -369,7 +367,6 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Vô hiệu hóa hoàn toàn các file gây lỗi + cung cấp stub cho các symbol mà kernelsu_init cần
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -453,7 +450,6 @@ for rel, content in stubs.items():
         p.write_text(content, encoding="utf-8")
         print(f"Stubbed {rel}")
 
-# 4. Chèn toàn bộ các stub còn thiếu trực tiếp vào core/init.c (chắc chắn được biên dịch)
 core_init = ksu_dir / "core/init.c"
 if core_init.exists():
     ci_text = core_init.read_text(encoding="utf-8")
@@ -464,17 +460,47 @@ if core_init.exists():
 /* KSU_4_4_EXTRA_STUBS */
 #include <linux/fs.h>
 #include <linux/cred.h>
+#include <linux/types.h>
+#include <linux/seccomp.h>
+
+/* SULOG */
 void *ksu_sulog_get_queue(void) { return NULL; }
 int ksu_compat_sulog(void) { return 0; }
 void ksu_sulog_capture_sucompat(void) {}
 void ksu_sulog_emit_pending(void) {}
 void ksu_sulog_capture_root_execve(void) {}
+void ksu_sulog_emit_grant_root(void) {}
+
+/* SELinux / security */
+bool is_task_ksu_domain(const struct cred *cred) { return false; }
+bool is_ksu_domain(void) { return false; }
+int setup_selinux(void) { return 0; }
+void seccomp_filter_release(struct task_struct *tsk) {}
+void ksu_selinux_hide_handle_post_fs_data(void) {}
+void ksu_selinux_hide_drop_backup_if_unused(void) {}
+void ksu_selinux_hide_handle_second_stage(void) {}
+int handle_sepolicy(void *arg) { return -EOPNOTSUPP; }
+
+/* Mount / namespace */
 long __arm64_sys_close(const struct pt_regs *regs) { return 0; }
+long __arm64_sys_unshare(const struct pt_regs *regs) { return 0; }
+long __arm64_sys_setns(const struct pt_regs *regs) { return 0; }
+int path_mount(void *dev_name, void *path, const char *type, unsigned long flags, void *data) { return 0; }
+
+/* File wrapper */
+int ksu_file_sid(void) { return 0; }
+int ksu_install_file_wrapper(void *arg) { return -EOPNOTSUPP; }
+
+/* Permission globals */
+bool allowed_for_su(void) { return false; }
+int always_allow = 0;
+int only_root = 0;
+int require_load_policy_perm = 0;
+int manager_or_root = 0;
 """
         core_init.write_text(ci_text, encoding="utf-8")
-        print("Injected stubs into core/init.c")
+        print("Injected full stubs into core/init.c")
 
-# 5. Vá các file khác
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
