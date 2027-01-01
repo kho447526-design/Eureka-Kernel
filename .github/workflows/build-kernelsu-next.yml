@@ -74,8 +74,8 @@ jobs:
 
           clang --version
           llvm-nm --version
-          ld.lld --version
-
+          ld.lld --version       
+          
       - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
@@ -104,6 +104,10 @@ jobs:
           #include <linux/sched.h>
           #include <linux/mm.h>
           #include <linux/fs.h>
+          #include <linux/file.h>
+          #include <linux/mount.h>
+          #include <linux/dcache.h>
+          #include <linux/path.h>
           #include <linux/slab.h>
           #include <linux/cred.h>
           #include <asm/pgtable.h>
@@ -152,6 +156,40 @@ jobs:
           #define __flush_icache_range(start, end) flush_icache_range(start, end)
           #endif
 
+          /* Linux 4.4 file_wrapper compat */
+          static inline int security_inode_init_security_anon(struct inode *inode,
+                                                              const struct qstr *name,
+                                                              const struct inode *context_inode)
+          {
+              return 0;
+          }
+
+          static inline struct file *alloc_file_pseudo(struct inode *inode,
+                                                       struct vfsmount *mnt,
+                                                       const char *name,
+                                                       int flags,
+                                                       const struct file_operations *fops)
+          {
+              struct path path;
+              struct qstr this = QSTR_INIT(name, strlen(name));
+              struct file *file;
+              fmode_t mode = OPEN_FMODE(flags);
+
+              path.dentry = d_alloc_pseudo(mnt->mnt_sb, &this);
+              if (!path.dentry)
+                  return ERR_PTR(-ENOMEM);
+              path.mnt = mntget(mnt);
+              d_instantiate(path.dentry, inode);
+
+              file = alloc_file(&path, mode, fops);
+              if (IS_ERR(file)) {
+                  path_put(&path);
+                  return file;
+              }
+              file->f_flags = flags;
+              return file;
+          }
+
           #endif
           """
           (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
@@ -184,11 +222,11 @@ jobs:
               fw_text = fw.read_text(encoding="utf-8")
 
               def disable_func(src, func_name):
-                  idx = src.find(func_name + "(")
-                  if idx == -1:
+                  m = re.search(rf'^[ \t]*static\b[^\n;]*\b{func_name}\s*\(', src, flags=re.MULTILINE)
+                  if not m:
                       return src
-                  line_start = src.rfind("\n", 0, idx) + 1
-                  brace_start = src.find("{", idx)
+                  line_start = m.start()
+                  brace_start = src.find("{", m.end())
                   depth = 0
                   pos = brace_start
                   while pos < len(src):
@@ -206,7 +244,6 @@ jobs:
                          "ksu_wrapper_fadvise"]:
                   fw_text = disable_func(fw_text, fn)
 
-              # Xoa toan bo cac cau lenh gan p->ops.<field> = ...; (ke ca khi xuong nhieu dong)
               unsupported_ops = r'(iopoll|iterate_shared|mmap_supported_flags|copy_file_range|remap_file_range|fadvise)'
               fw_text = re.sub(
                   rf'\bp->ops\.{unsupported_ops}\s*=[^;]+;',
@@ -231,7 +268,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
-      
+          
       - name: Configure kernel
         env:
           TARGET: ${{ matrix.target }}
