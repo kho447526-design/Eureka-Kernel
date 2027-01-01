@@ -474,12 +474,12 @@ void ksu_sulog_emit_grant_root(void) {}
 /* SELinux / security */
 bool is_task_ksu_domain(const struct cred *cred) { return false; }
 bool is_ksu_domain(void) { return false; }
-int setup_selinux(void) { return 0; }
+void setup_selinux(const char *str, struct cred *cred) {}
 void seccomp_filter_release(struct task_struct *tsk) {}
 void ksu_selinux_hide_handle_post_fs_data(void) {}
 void ksu_selinux_hide_drop_backup_if_unused(void) {}
 void ksu_selinux_hide_handle_second_stage(void) {}
-int handle_sepolicy(void *arg) { return -EOPNOTSUPP; }
+int handle_sepolicy(void __user *user_data, u64 data_len) { return -EOPNOTSUPP; }
 
 /* Mount / namespace */
 long __arm64_sys_close(const struct pt_regs *regs) { return 0; }
@@ -488,8 +488,8 @@ long __arm64_sys_setns(const struct pt_regs *regs) { return 0; }
 int path_mount(void *dev_name, void *path, const char *type, unsigned long flags, void *data) { return 0; }
 
 /* File wrapper */
-int ksu_file_sid(void) { return 0; }
-int ksu_install_file_wrapper(void *arg) { return -EOPNOTSUPP; }
+u32 ksu_file_sid = 0;
+int ksu_install_file_wrapper(int fd) { return -EOPNOTSUPP; }
 
 /* Permission globals */
 bool allowed_for_su(void) { return false; }
