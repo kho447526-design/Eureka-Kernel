@@ -3,7 +3,7 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Tạo compat header đầy đủ
+# 1. Compat header
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -333,7 +333,7 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-# 2. Tự động vá include cho tất cả file
+# 2. Tự động vá include
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -369,7 +369,7 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Vô hiệu hóa hoàn toàn các file gây lỗi + cung cấp stub cho các symbol mà kernelsu_init cần
+# 3. Stubs
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -404,6 +404,9 @@ void ksu_sulog_events_exit(void) {}
     "sulog/ksu.c": """#include <linux/kernel.h>
 #include <linux/module.h>
 void *ksu_sulog_get_queue(void) { return NULL; }
+int ksu_compat_sulog(void) { return 0; }
+void ksu_sulog_capture_sucompat(void) {}
+void ksu_sulog_emit_pending(void) {}
 """,
     "selinux/selinux.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -413,6 +416,9 @@ int setenforce(int val) { return 0; }
 static int ksu_enforcing = 0;
 int ksu_get_enforcing(void) { return ksu_enforcing; }
 void ksu_set_enforcing(int enforce) { ksu_enforcing = enforce; }
+/* Extra stubs for missing symbols */
+int is_zygote(void) { return 0; }
+int path_umount(void *path, int flags) { return 0; }
 """,
     "selinux/rules.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -446,7 +452,12 @@ for rel, content in stubs.items():
         p.write_text(content, encoding="utf-8")
         print(f"Stubbed {rel}")
 
-# 4. Vá các file khác
+# 4. Xóa file extra stub nếu tồn tại (tránh lỗi build)
+extra = ksu_dir / "ksu_4_4_extra_stubs.c"
+if extra.exists():
+    extra.unlink()
+
+# 5. Các patch khác
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
@@ -468,27 +479,5 @@ if ki.exists():
     ki_text = ki_text.replace("copy_from_user_nofault(", "ksu_copy_from_user_nofault(")
     ki_text = ki_text.replace("copy_to_user_nofault(", "ksu_copy_to_user_nofault(")
     ki.write_text(ki_text, encoding="utf-8")
-
-# 5. Tạo file stub bổ sung cho các symbol lẻ và thêm vào Makefile
-util_stub = ksu_dir / "ksu_4_4_extra_stubs.c"
-util_stub.write_text("""#include <linux/kernel.h>
-#include <linux/module.h>
-#include <linux/types.h>
-
-int ksu_compat_sulog(void) { return 0; }
-void ksu_sulog_capture_sucompat(void) {}
-void ksu_sulog_emit_pending(void) {}
-int is_zygote(void) { return 0; }
-int path_umount(void *path, int flags) { return 0; }
-""", encoding="utf-8")
-print("Created ksu_4_4_extra_stubs.c")
-
-km = ksu_dir / "Makefile"
-if km.exists():
-    km_text = km.read_text(encoding="utf-8")
-    if "ksu_4_4_extra_stubs.o" not in km_text:
-        km_text += "\nobj-y += ksu_4_4_extra_stubs.o\n"
-        km.write_text(km_text, encoding="utf-8")
-        print("Added extra stubs to Makefile")
 
 print("KernelSU 4.4 compat patch applied")
