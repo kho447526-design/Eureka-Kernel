@@ -154,6 +154,10 @@ typedef unsigned int __poll_t;
 #define fallthrough __attribute__((__fallthrough__))
 #endif
 
+#ifndef MODULE_IMPORT_NS
+#define MODULE_IMPORT_NS(ns)
+#endif
+
 #ifndef untagged_addr
 #define untagged_addr(addr) (addr)
 #endif
@@ -538,5 +542,13 @@ if arm64_mk.exists():
         )
         arm64_mk.write_text(mk_text, encoding="utf-8")
         print("Patched arch/arm64/Makefile for external module build")
+
+# Vá thêm cho module SUSFS: xóa MODULE_IMPORT_NS nếu không có
+susfs_main = pathlib.Path("KernelSU-Next/kernel/susfs/susfs_main.c")
+if susfs_main.exists():
+    sm_text = susfs_main.read_text(encoding="utf-8")
+    sm_text = re.sub(r'^\s*MODULE_IMPORT_NS\([^)]*\);\s*$', '/* MODULE_IMPORT_NS removed for 4.4 */', sm_text, flags=re.MULTILINE)
+    susfs_main.write_text(sm_text, encoding="utf-8")
+    print("Patched susfs_main.c for 4.4")
 
 print("KernelSU 4.4 compat patch applied")
