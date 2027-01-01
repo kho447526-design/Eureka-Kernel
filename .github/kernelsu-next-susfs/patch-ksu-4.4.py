@@ -320,6 +320,9 @@ for path in ksu_dir.rglob("*"):
 
     text = sched_re.sub("#include <linux/sched.h>", text)
     text = text.replace("#include <uapi/linux/mount.h>", "#include <linux/mount.h>")
+    text = re.sub(r'#include\s+<linux/minmax\.h>', '#include <linux/kernel.h>', text)
+    text = re.sub(r'#include\s+<linux/bits\.h>', '#include <linux/kernel.h>', text)
+    text = re.sub(r'#include\s+<linux/overflow\.h>', '#include <linux/kernel.h>', text)
 
     if path.suffix == ".c" and '#include "ksu_4_4_compat.h"' not in text:
         rel_depth = len(path.relative_to(ksu_dir).parts) - 1
