@@ -108,12 +108,50 @@ jobs:
           #include <linux/mount.h>
           #include <linux/dcache.h>
           #include <linux/path.h>
+          #include <linux/poll.h>
           #include <linux/slab.h>
           #include <linux/cred.h>
           #include <asm/pgtable.h>
           #include <asm/cacheflush.h>
 
           typedef unsigned int __poll_t;
+
+          #ifndef EPOLLIN
+          #define EPOLLIN POLLIN
+          #endif
+          #ifndef EPOLLPRI
+          #define EPOLLPRI POLLPRI
+          #endif
+          #ifndef EPOLLOUT
+          #define EPOLLOUT POLLOUT
+          #endif
+          #ifndef EPOLLERR
+          #define EPOLLERR POLLERR
+          #endif
+          #ifndef EPOLLHUP
+          #define EPOLLHUP POLLHUP
+          #endif
+          #ifndef EPOLLNVAL
+          #define EPOLLNVAL POLLNVAL
+          #endif
+          #ifndef EPOLLRDNORM
+          #define EPOLLRDNORM POLLRDNORM
+          #endif
+          #ifndef EPOLLRDBAND
+          #define EPOLLRDBAND POLLRDBAND
+          #endif
+          #ifndef EPOLLWRNORM
+          #define EPOLLWRNORM POLLWRNORM
+          #endif
+          #ifndef EPOLLWRBAND
+          #define EPOLLWRBAND POLLWRBAND
+          #endif
+          #ifndef EPOLLMSG
+          #define EPOLLMSG POLLMSG
+          #endif
+          #ifndef EPOLLRDHUP
+          #define EPOLLRDHUP POLLRDHUP
+          #endif
 
           #ifndef __nocfi
           #define __nocfi
@@ -267,6 +305,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
+
 
       - name: Configure kernel
         env:
