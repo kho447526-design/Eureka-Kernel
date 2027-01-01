@@ -35,6 +35,7 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #include <linux/random.h>
 #include <linux/syscalls.h>
 #include <linux/uio.h>
+#include <linux/timekeeping.h>
 #include <asm/unistd.h>
 #include <asm/pgtable.h>
 #include <asm/cacheflush.h>
@@ -167,6 +168,14 @@ typedef unsigned int __poll_t;
 
 #ifndef ktime_get_real_ns
 #define ktime_get_real_ns() ktime_to_ns(ktime_get_real())
+#endif
+
+#ifndef ktime_get_boottime_ts64
+static inline void ktime_get_boottime_ts64(struct timespec64 *ts)
+{
+    ktime_t now = ktime_get_boottime();
+    *ts = ktime_to_timespec64(now);
+}
 #endif
 
 #ifndef strscpy
