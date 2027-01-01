@@ -369,36 +369,47 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Vô hiệu hóa hoàn toàn các file gây lỗi (stub rỗng)
+# 3. Vô hiệu hóa hoàn toàn các file gây lỗi + cung cấp stub cho các symbol mà kernelsu_init cần
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/fs.h>
 #include "../ksu_4_4_compat.h"
-/* Disabled on Linux 4.4 */
+int ksu_file_wrapper_init(void) { return 0; }
 """,
     "manager/pkg_observer.c": """#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/fs.h>
 #include "../ksu_4_4_compat.h"
-/* Disabled on Linux 4.4: fsnotify_ops struct differs completely */
+int ksu_observer_init(void) { return 0; }
+void ksu_observer_exit(void) {}
 """,
-    "feature/adb_root.c": "/* disabled on 4.4 */\n",
+    "feature/adb_root.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+void ksu_adb_root_init(void) {}
+void ksu_adb_root_exit(void) {}
+""",
     "feature/selinux_hide.c": """#include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/types.h>
-#include "../ksu_4_4_compat.h"
-/* Disabled on Linux 4.4: selinux_state/current_sid not present */
+void ksu_selinux_hide_init(void) {}
+void ksu_selinux_hide_exit(void) {}
 """,
-    "sulog/event.c": "/* disabled on 4.4 */\n",
-    "sulog/ksu.c": "/* disabled on 4.4 */\n",
+    "sulog/event.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+int ksu_sulog_events_init(void) { return 0; }
+void ksu_sulog_events_exit(void) {}
+""",
+    "sulog/ksu.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+void *ksu_sulog_get_queue(void) { return NULL; }
+""",
     "selinux/selinux.c": """#include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/types.h>
 #include "../ksu_4_4_compat.h"
-/* Disabled on Linux 4.4: selinux_state does not exist */
+int getenforce(void) { return 0; }
+int setenforce(int val) { return 0; }
 static int ksu_enforcing = 0;
 int ksu_get_enforcing(void) { return ksu_enforcing; }
 void ksu_set_enforcing(int enforce) { ksu_enforcing = enforce; }
@@ -412,11 +423,14 @@ int ksu_apply_sepolicy(void *new_pol, void *old_pol) { return -EOPNOTSUPP; }
 struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol) { return NULL; }
 void ksu_free_sepolicy(struct selinux_policy *pol) { }
 int ksu_load_sepolicy(void) { return 0; }
+int apply_kernelsu_rules(void) { return 0; }
+void cache_sid(void) {}
+void setup_ksu_cred(void) {}
 """,
     "selinux/sepolicy.c": """#include <linux/kernel.h>
 #include <linux/module.h>
 #include "../ksu_4_4_compat.h"
-/* Disabled on Linux 4.4: symbols are defined in rules.c */
+/* Symbols defined in rules.c */
 """,
     "supercall/perm.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -430,7 +444,7 @@ for rel, content in stubs.items():
     p = ksu_dir / rel
     if p.exists():
         p.write_text(content, encoding="utf-8")
-        print(f"Disabled {rel}")
+        print(f"Stubbed {rel}")
 
 # 4. Vá các file khác
 al = ksu_dir / "policy/allowlist.c"
@@ -454,5 +468,27 @@ if ki.exists():
     ki_text = ki_text.replace("copy_from_user_nofault(", "ksu_copy_from_user_nofault(")
     ki_text = ki_text.replace("copy_to_user_nofault(", "ksu_copy_to_user_nofault(")
     ki.write_text(ki_text, encoding="utf-8")
+
+# 5. Tạo file stub bổ sung cho các symbol lẻ và thêm vào Makefile
+util_stub = ksu_dir / "ksu_4_4_extra_stubs.c"
+util_stub.write_text("""#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+
+int ksu_compat_sulog(void) { return 0; }
+void ksu_sulog_capture_sucompat(void) {}
+void ksu_sulog_emit_pending(void) {}
+int is_zygote(void) { return 0; }
+int path_umount(void *path, int flags) { return 0; }
+""", encoding="utf-8")
+print("Created ksu_4_4_extra_stubs.c")
+
+km = ksu_dir / "Makefile"
+if km.exists():
+    km_text = km.read_text(encoding="utf-8")
+    if "ksu_4_4_extra_stubs.o" not in km_text:
+        km_text += "\nobj-y += ksu_4_4_extra_stubs.o\n"
+        km.write_text(km_text, encoding="utf-8")
+        print("Added extra stubs to Makefile")
 
 print("KernelSU 4.4 compat patch applied")
