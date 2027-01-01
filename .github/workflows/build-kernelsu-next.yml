@@ -74,12 +74,12 @@ jobs:
 
           clang --version
           llvm-nm --version
-          ld.lld --version     
+          ld.lld --version
 
       - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
-          KSU_REPO="https://github.com""/KernelSU-Next/KernelSU-Next.git"
+          KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
           git clone --depth 1 --branch v3.5.0 "$KSU_REPO" KernelSU-Next
           test "$(git -C KernelSU-Next rev-parse HEAD)" = \
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
@@ -103,6 +103,7 @@ jobs:
           #include <linux/uaccess.h>
           #include <linux/sched.h>
           #include <linux/mm.h>
+          #include <linux/vmalloc.h>
           #include <linux/fs.h>
           #include <linux/file.h>
           #include <linux/mount.h>
@@ -116,6 +117,34 @@ jobs:
           #include <asm/unistd.h>
           #include <asm/pgtable.h>
           #include <asm/cacheflush.h>
+
+          static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
+          {
+              void *ret;
+              if (size <= PAGE_SIZE)
+                  return kmalloc(size, flags);
+              ret = kmalloc(size, flags | __GFP_NOWARN | __GFP_NORETRY);
+              if (!ret)
+                  ret = __vmalloc(size, flags, PAGE_KERNEL);
+              return ret;
+          }
+
+          static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
+          {
+              if (size != 0 && n > SIZE_MAX / size)
+                  return NULL;
+              return ksu_kvmalloc(n * size, flags);
+          }
+
+          #ifndef kvmalloc
+          #define kvmalloc(size, flags) ksu_kvmalloc(size, flags)
+          #endif
+          #ifndef kvzalloc
+          #define kvzalloc(size, flags) ksu_kvmalloc(size, (flags) | __GFP_ZERO)
+          #endif
+          #ifndef kvmalloc_array
+          #define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
+          #endif
 
           #ifndef SECCOMP_ARCH_NATIVE_NR
           #ifdef __NR_syscalls
@@ -319,7 +348,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
-          
+
       - name: Configure kernel
         env:
           TARGET: ${{ matrix.target }}
@@ -443,10 +472,16 @@ jobs:
         run: |
           echo "===== Kernel version ====="
           cat out/include/generated/utsrelease.h || true
-                    echo "===== Config ====="
+          echo "===== Config ====="
           grep -E '^CONFIG_(KSU|KPROBES|EXT4_FS|KSU_SUSFS|KPM)=' out/.config || true
           echo "===== Artifacts ====="
           ls -lh Eureka_*.zip || true
+
+      - name: Show failure errors
+        if: failure()
+        run: |
+          echo "===== BUILD ERRORS ====="
+          grep -B 2 -A 10 -i "error:" build.log || tail -n 50 build.log
 
       - name: Upload kernel and SUSFS artifacts
         if: success()
@@ -466,9 +501,3 @@ jobs:
           name: build-failure-logs-${{ matrix.target }}
           path: build.log
           if-no-files-found: ignore
-          
-      - name: Show failure errors
-        if: failure()
-        run: |
-          echo "===== BUILD ERRORS ====="
-          grep -B 2 -A 10 -i "error:" build.log || tail -n 50 build.log
