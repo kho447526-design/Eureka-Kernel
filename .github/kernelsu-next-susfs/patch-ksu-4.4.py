@@ -3,7 +3,6 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Compat header
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -333,7 +332,6 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-# 2. Tự động vá include
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -369,7 +367,6 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Stubs cho các file (như cũ)
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -410,15 +407,16 @@ void ksu_sulog_emit_pending(void) {}
 """,
     "selinux/selinux.c": """#include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/cred.h>
 #include "../ksu_4_4_compat.h"
+bool is_zygote(const struct cred *cred) { return false; }
+bool is_init(const struct cred *cred) { return false; }
 int getenforce(void) { return 0; }
 int setenforce(int val) { return 0; }
 static int ksu_enforcing = 0;
 int ksu_get_enforcing(void) { return ksu_enforcing; }
 void ksu_set_enforcing(int enforce) { ksu_enforcing = enforce; }
-int is_zygote(void) { return 0; }
 int path_umount(void *path, int flags) { return 0; }
-int is_init(void) { return 0; }
 """,
     "selinux/rules.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -452,7 +450,6 @@ for rel, content in stubs.items():
         p.write_text(content, encoding="utf-8")
         print(f"Stubbed {rel}")
 
-# 4. Chèn toàn bộ các stub còn thiếu trực tiếp vào core/init.c (chắc chắn được biên dịch)
 core_init = ksu_dir / "core/init.c"
 if core_init.exists():
     ci_text = core_init.read_text(encoding="utf-8")
@@ -462,20 +459,18 @@ if core_init.exists():
 
 /* KSU_4_4_EXTRA_STUBS */
 #include <linux/fs.h>
+#include <linux/cred.h>
 void *ksu_sulog_get_queue(void) { return NULL; }
 int ksu_compat_sulog(void) { return 0; }
 void ksu_sulog_capture_sucompat(void) {}
 void ksu_sulog_emit_pending(void) {}
-int is_zygote(void) { return 0; }
 int path_umount(void *path, int flags) { return 0; }
-int is_init(void) { return 0; }
 void ksu_sulog_capture_root_execve(void) {}
 long __arm64_sys_close(const struct pt_regs *regs) { return 0; }
 """
         core_init.write_text(ci_text, encoding="utf-8")
         print("Injected stubs into core/init.c")
 
-# 5. Các patch khác
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
