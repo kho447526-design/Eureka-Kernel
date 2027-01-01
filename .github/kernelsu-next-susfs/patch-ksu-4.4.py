@@ -8,7 +8,11 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 
 #include <linux/version.h>
 #include <linux/compiler.h>
+#include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/types.h>
+#include <linux/stddef.h>
+#include <linux/err.h>
 #include <linux/uaccess.h>
 #include <linux/sched.h>
 #include <linux/mm.h>
@@ -24,47 +28,84 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #include <linux/atomic.h>
 #include <linux/refcount.h>
 #include <linux/seccomp.h>
+#include <linux/workqueue.h>
+#include <linux/sysfs.h>
+#include <linux/rcupdate.h>
+#include <linux/kprobes.h>
+#include <linux/random.h>
+#include <linux/syscalls.h>
 #include <asm/unistd.h>
 #include <asm/pgtable.h>
 #include <asm/cacheflush.h>
 
-static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
-{
-    void *ret;
-    if (size <= PAGE_SIZE)
-        return kmalloc(size, flags);
-    ret = kmalloc(size, flags | __GFP_NOWARN | __GFP_NORETRY);
-    if (!ret)
-        ret = __vmalloc(size, flags, PAGE_KERNEL);
-    return ret;
-}
-
-static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
-{
-    if (size != 0 && n > (~(size_t)0) / size)
-        return NULL;
-    return ksu_kvmalloc(n * size, flags);
-}
-
-#ifndef kvmalloc
-#define kvmalloc(size, flags) ksu_kvmalloc(size, flags)
-#endif
-#ifndef kvzalloc
-#define kvzalloc(size, flags) ksu_kvmalloc(size, (flags) | __GFP_ZERO)
-#endif
-#ifndef kvmalloc_array
-#define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
+#ifndef __has_include
+#define __has_include(x) 0
 #endif
 
-#ifndef SECCOMP_ARCH_NATIVE_NR
-#ifdef __NR_syscalls
-#define SECCOMP_ARCH_NATIVE_NR __NR_syscalls
+#if __has_include(<linux/bits.h>)
+#include <linux/bits.h>
 #else
-#define SECCOMP_ARCH_NATIVE_NR 512
+#ifndef BIT
+#define BIT(nr) (1UL << (nr))
+#endif
+#ifndef BIT_ULL
+#define BIT_ULL(nr) (1ULL << (nr))
+#endif
+#ifndef GENMASK
+#define GENMASK(h, l) (((~0UL) << (l)) & (~0UL >> (BITS_PER_LONG - 1 - (h))))
 #endif
 #endif
 
+#if __has_include(<linux/minmax.h>)
+#include <linux/minmax.h>
+#else
+#ifndef min
+#define min(x, y) ({ typeof(x) _min1 = (x); typeof(y) _min2 = (y); (void) (&_min1 == &_min2); _min1 < _min2 ? _min1 : _min2; })
+#endif
+#ifndef max
+#define max(x, y) ({ typeof(x) _max1 = (x); typeof(y) _max2 = (y); (void) (&_max1 == &_max2); _max1 > _max2 ? _max1 : _max2; })
+#endif
+#ifndef min_t
+#define min_t(type, x, y) ({ type __min1 = (x); type __min2 = (y); __min1 < __min2 ? __min1 : __min2; })
+#endif
+#ifndef max_t
+#define max_t(type, x, y) ({ type __max1 = (x); type __max2 = (y); __max1 > __max2 ? __max1 : __max2; })
+#endif
+#endif
+
+#if __has_include(<linux/overflow.h>)
+#include <linux/overflow.h>
+#else
+static inline bool ksu_check_add_overflow(size_t a, size_t b, size_t *d)
+{
+    *d = a + b;
+    return *d < a;
+}
+static inline bool ksu_check_mul_overflow(size_t a, size_t b, size_t *d)
+{
+    if (a != 0 && b > (~(size_t)0) / a)
+        return true;
+    *d = a * b;
+    return false;
+}
+#ifndef check_add_overflow
+#define check_add_overflow(a, b, d) ksu_check_add_overflow((size_t)(a), (size_t)(b), (size_t *)(d))
+#endif
+#ifndef check_mul_overflow
+#define check_mul_overflow(a, b, d) ksu_check_mul_overflow((size_t)(a), (size_t)(b), (size_t *)(d))
+#endif
+#ifndef array_size
+#define array_size(a, b) ((a) * (b))
+#endif
+#endif
+
+#ifndef u64_to_user_ptr
+#define u64_to_user_ptr(x) ((void __user *)(uintptr_t)(x))
+#endif
+
+#ifndef __poll_t
 typedef unsigned int __poll_t;
+#endif
 
 #ifndef EPOLLIN
 #define EPOLLIN POLLIN
@@ -123,12 +164,24 @@ typedef unsigned int __poll_t;
 #define ktime_get_boottime_ns() ktime_to_ns(ktime_get_boottime())
 #endif
 
+#ifndef ktime_get_real_ns
+#define ktime_get_real_ns() ktime_to_ns(ktime_get_real())
+#endif
+
 #ifndef strscpy
 #define strscpy(dst, src, size) strlcpy(dst, src, size)
 #endif
 
 #ifndef __user
 #define __user
+#endif
+
+#ifndef __ro_after_init
+#define __ro_after_init
+#endif
+
+#ifndef __always_inline
+#define __always_inline inline __attribute__((always_inline))
 #endif
 
 typedef pgd_t p4d_t;
@@ -144,8 +197,48 @@ typedef pgd_t p4d_t;
 #define copy_to_kernel_nofault(dst, src, size) probe_kernel_write(dst, src, size)
 #endif
 
+#ifndef copy_from_kernel_nofault
+#define copy_from_kernel_nofault(dst, src, size) probe_kernel_read(dst, src, size)
+#endif
+
 #ifndef __flush_icache_range
 #define __flush_icache_range(start, end) flush_icache_range(start, end)
+#endif
+
+static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
+{
+    void *ret;
+    if (size <= PAGE_SIZE)
+        return kmalloc(size, flags);
+    ret = kmalloc(size, flags | __GFP_NOWARN | __GFP_NORETRY);
+    if (!ret)
+        ret = __vmalloc(size, flags, PAGE_KERNEL);
+    return ret;
+}
+
+static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
+{
+    if (size != 0 && n > (~(size_t)0) / size)
+        return NULL;
+    return ksu_kvmalloc(n * size, flags);
+}
+
+#ifndef kvmalloc
+#define kvmalloc(size, flags) ksu_kvmalloc(size, flags)
+#endif
+#ifndef kvzalloc
+#define kvzalloc(size, flags) ksu_kvmalloc(size, (flags) | __GFP_ZERO)
+#endif
+#ifndef kvmalloc_array
+#define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
+#endif
+
+#ifndef SECCOMP_ARCH_NATIVE_NR
+#ifdef __NR_syscalls
+#define SECCOMP_ARCH_NATIVE_NR __NR_syscalls
+#else
+#define SECCOMP_ARCH_NATIVE_NR 512
+#endif
 #endif
 
 static inline void fsnotify_wait_marks_destroyed(void) { }
@@ -188,6 +281,7 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
+insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
 for path in ksu_dir.rglob("*"):
     if path.suffix not in (".c", ".h") or path.name == "ksu_4_4_compat.h":
@@ -202,7 +296,15 @@ for path in ksu_dir.rglob("*"):
         rel_depth = len(path.relative_to(ksu_dir).parts) - 1
         prefix = "../" * rel_depth if rel_depth > 0 else ""
         inc_line = f'#include "{prefix}ksu_4_4_compat.h"\n'
-        text = inc_line + text
+        m = insert_re.search(text)
+        if m:
+            text = text[:m.end()] + inc_line + text[m.end():]
+        else:
+            m2 = re.search(r'(#include\s+[^\n]+\n)', text)
+            if m2:
+                text = text[:m2.end()] + inc_line + text[m2.end():]
+            else:
+                text = inc_line + text
 
     text = text.replace("get_fs_pwd(current->fs, &pwd)", "path_get(&current->fs->pwd); pwd = current->fs->pwd")
     text = text.replace("in_compat_syscall()", "is_compat_task()")
