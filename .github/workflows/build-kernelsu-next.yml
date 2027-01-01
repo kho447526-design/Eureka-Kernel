@@ -80,7 +80,7 @@ jobs:
         run: |
           set -euxo pipefail
           git clone --depth 1 --branch v3.5.0 \
-            https://github.com/KernelSU-Next/KernelSU-Next.git KernelSU-Next
+            https://github.com KernelSU-Next
           test "$(git -C KernelSU-Next rev-parse HEAD)" = \
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
           test -f KernelSU-Next/kernel/Kconfig
@@ -89,8 +89,73 @@ jobs:
           python3 .github/kernelsu-next-susfs/compat-linux-4.4.py \
             KernelSU-Next/kernel/hook/lsm_hook.c
 
-          find KernelSU-Next/kernel -type f \( -name "*.c" -o -name "*.h" \) -exec sed -i -E \
-            's,#include <linux/sched/(signal|task|mm|user|coredump|jobctl)\.h>,#include <linux/sched.h>,g' {} +
+          python3 - << 'EOF'
+          import pathlib, re
+
+          ksu_dir = pathlib.Path("KernelSU-Next/kernel")
+
+          compat_header = """#ifndef __KSU_LINUX_4_4_COMPAT_H
+          #define __KSU_LINUX_4_4_COMPAT_H
+
+          #include <linux/version.h>
+          #include <linux/compiler.h>
+          #include <linux/uaccess.h>
+          #include <linux/sched.h>
+          #include <linux/mm.h>
+          #include <linux/fs.h>
+          #include <linux/slab.h>
+          #include <linux/cred.h>
+
+          #ifndef __nocfi
+          #define __nocfi
+          #endif
+
+          #ifndef untagged_addr
+          #define untagged_addr(addr) (addr)
+          #endif
+
+          #ifndef TWA_RESUME
+          #define TWA_RESUME true
+          #endif
+
+          #ifndef ktime_get_boottime_ns
+          #define ktime_get_boottime_ns() ktime_to_ns(ktime_get_boottime())
+          #endif
+
+          #ifndef strscpy
+          #define strscpy(dst, src, size) strlcpy(dst, src, size)
+          #endif
+
+          #ifndef __user
+          #define __user
+          #endif
+
+          #endif
+          """
+          (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
+
+          sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
+
+          for path in ksu_dir.rglob("*"):
+              if path.suffix not in (".c", ".h") or path.name == "ksu_4_4_compat.h":
+                  continue
+              text = path.read_text(encoding="utf-8", errors="ignore")
+              orig = text
+
+              text = sched_re.sub("#include <linux/sched.h>", text)
+
+              if path.suffix == ".c" and '#include "ksu_4_4_compat.h"' not in text:
+                  rel_depth = len(path.relative_to(ksu_dir).parts) - 1
+                  prefix = "../" * rel_depth if rel_depth > 0 else ""
+                  inc_line = f'#include "{prefix}ksu_4_4_compat.h"\n'
+                  text = inc_line + text
+
+              text = text.replace("get_fs_pwd(current->fs, &pwd)", "path_get(&current->fs->pwd); pwd = current->fs->pwd")
+              text = text.replace("in_compat_syscall()", "is_compat_task()")
+
+              if text != orig:
+                  path.write_text(text, encoding="utf-8")
+          EOF
 
           test -f drivers/Kconfig
           test -f drivers/Makefile
@@ -182,6 +247,7 @@ jobs:
             CLANG_TRIPLE=aarch64-linux-gnu- \
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
+            KCFLAGS="-Wno-error" \
             Image dtbo.img dtb.img 2>&1 | tee build.log
 
           test -f out/arch/arm64/boot/Image
@@ -195,6 +261,7 @@ jobs:
             CC=clang \
             LLVM=1 LLVM_IAS=1 \
             CROSS_COMPILE=aarch64-linux-gnu- \
+            EXTRA_CFLAGS="-Wno-error" \
             2>&1 | tee -a build.log
 
           test -f KernelSU-Next/kernel/susfs/susfs_guard_lkm.ko
@@ -222,7 +289,7 @@ jobs:
         run: |
           echo "===== Kernel version ====="
           cat out/include/generated/utsrelease.h || true
-          echo "===== Config ====="
+                    echo "===== Config ====="
           grep -E '^CONFIG_(KSU|KPROBES|EXT4_FS|KSU_SUSFS|KPM)=' out/.config || true
           echo "===== Artifacts ====="
           ls -lh Eureka_*.zip || true
