@@ -74,7 +74,7 @@ jobs:
 
           clang --version
           llvm-nm --version
-          ld.lld --version       
+          ld.lld --version     
 
       - name: Integrate KernelSU-Next v3.5.0
         run: |
@@ -253,6 +253,7 @@ jobs:
               orig = text
 
               text = sched_re.sub("#include <linux/sched.h>", text)
+              text = text.replace("#include <uapi/linux/mount.h>", "#include <linux/mount.h>")
 
               if path.suffix == ".c" and '#include "ksu_4_4_compat.h"' not in text:
                   rel_depth = len(path.relative_to(ksu_dir).parts) - 1
@@ -318,7 +319,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
-                
+          
       - name: Configure kernel
         env:
           TARGET: ${{ matrix.target }}
