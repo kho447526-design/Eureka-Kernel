@@ -470,6 +470,7 @@ void ksu_sulog_capture_sucompat(void) {}
 void ksu_sulog_emit_pending(void) {}
 void ksu_sulog_capture_root_execve(void) {}
 void ksu_sulog_emit_grant_root(void) {}
+int ksu_sulog_handle_compat_dump(void) { return 0; }
 
 /* SELinux / security */
 bool is_task_ksu_domain(const struct cred *cred) { return false; }
@@ -480,6 +481,7 @@ void ksu_selinux_hide_handle_post_fs_data(void) {}
 void ksu_selinux_hide_drop_backup_if_unused(void) {}
 void ksu_selinux_hide_handle_second_stage(void) {}
 int handle_sepolicy(void __user *user_data, u64 data_len) { return -EOPNOTSUPP; }
+bool is_adbd(void) { return false; }
 
 /* Mount / namespace */
 long __arm64_sys_close(const struct pt_regs *regs) { return 0; }
