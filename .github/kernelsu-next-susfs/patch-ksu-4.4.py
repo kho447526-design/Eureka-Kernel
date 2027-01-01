@@ -371,6 +371,13 @@ for path in ksu_dir.rglob("*"):
 
 # 3. Vô hiệu hóa các file gây lỗi (stub rỗng) để build chắc chắn qua
 stubs = {
+    "infra/file_wrapper.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+#include <linux/fs.h>
+#include "../ksu_4_4_compat.h"
+/* Disabled on Linux 4.4: struct file_operations lacks iopoll/iterate_shared/etc */
+""",
     "feature/adb_root.c": "/* disabled on 4.4 */\n",
     "sulog/event.c": "/* disabled on 4.4 */\n",
     "sulog/ksu.c": "/* disabled on 4.4 */\n",
@@ -408,13 +415,7 @@ for rel, content in stubs.items():
         p.write_text(content, encoding="utf-8")
         print(f"Disabled {rel}")
 
-# 4. Vá các file quan trọng như trước
-fw = ksu_dir / "infra/file_wrapper.c"
-if fw.exists():
-    fw_text = fw.read_text(encoding="utf-8")
-    fw_text = fw_text.replace("return orig->f_op->iopoll(kiocb, spin);", "return -EOPNOTSUPP;")
-    fw.write_text(fw_text, encoding="utf-8")
-
+# 4. Vá các file quan trọng
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
