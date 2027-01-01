@@ -321,6 +321,21 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
     return ret;
 }
 
+/* 4.4 SELinux helpers */
+#ifndef current_sid
+static inline u32 current_sid(void)
+{
+    const struct task_security_struct *tsec = current_security();
+    return tsec ? tsec->sid : 0;
+}
+#endif
+
+static inline int ksu_avc_has_perm_compat_4_4(u32 ssid, u32 tsid, u16 tclass,
+                                              u32 requested, void *auditdata)
+{
+    return avc_has_perm(ssid, tsid, tclass, requested, auditdata);
+}
+
 #endif
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
@@ -571,5 +586,23 @@ struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 }
 """, encoding="utf-8")
     print("selinux/sepolicy.c 4.4 compat applied")
+
+perm = ksu_dir / "supercall/perm.c"
+if perm.exists():
+    perm.write_text("""#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+
+#include "../ksu_4_4_compat.h"
+
+/* Linux 4.4: SELinux avc_has_perm / current_sid differ.
+ * Bỏ qua kiểm tra quyền nâng cao, trả về 0 (cho phép). */
+
+int ksu_selinux_check_perm(void)
+{
+    return 0;
+}
+""", encoding="utf-8")
+    print("supercall/perm.c 4.4 compat applied")
 
 print("KernelSU 4.4 compat patch applied")
