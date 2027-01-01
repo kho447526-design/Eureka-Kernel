@@ -75,11 +75,11 @@ jobs:
           clang --version
           llvm-nm --version
           ld.lld --version
-      
+
       - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
-          KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
+          KSU_REPO="https://github.com""/KernelSU-Next/KernelSU-Next.git"
           git clone --depth 1 --branch v3.5.0 "$KSU_REPO" KernelSU-Next
           test "$(git -C KernelSU-Next rev-parse HEAD)" = \
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
@@ -105,6 +105,8 @@ jobs:
           #include <linux/fs.h>
           #include <linux/slab.h>
           #include <linux/cred.h>
+          #include <asm/pgtable.h>
+          #include <asm/cacheflush.h>
 
           #ifndef __nocfi
           #define __nocfi
@@ -128,6 +130,25 @@ jobs:
 
           #ifndef __user
           #define __user
+          #endif
+
+          /* Linux 4.4 Paging (khong co p4d) */
+          typedef pgd_t p4d_t;
+          #define p4d_offset(pgd, addr) (pgd)
+          #define p4d_none(p4d) (0)
+          #define p4d_bad(p4d) (0)
+
+          /* Linux 4.4 PTE & Cache flush & Kernel memory write */
+          #ifndef __pte_to_phys
+          #define __pte_to_phys(pte) (pte_pfn(pte) << PAGE_SHIFT)
+          #endif
+
+          #ifndef copy_to_kernel_nofault
+          #define copy_to_kernel_nofault(dst, src, size) probe_kernel_write(dst, src, size)
+          #endif
+
+          #ifndef __flush_icache_range
+          #define __flush_icache_range(start, end) flush_icache_range(start, end)
           #endif
 
           #endif
@@ -166,6 +187,7 @@ jobs:
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
 
+      
       - name: Configure kernel
         env:
           TARGET: ${{ matrix.target }}
@@ -312,3 +334,9 @@ jobs:
           name: build-failure-logs-${{ matrix.target }}
           path: build.log
           if-no-files-found: ignore
+          
+      - name: Show failure errors
+        if: failure()
+        run: |
+          echo "===== BUILD ERRORS ====="
+          grep -B 2 -A 10 -i "error:" build.log || tail -n 50 build.log
