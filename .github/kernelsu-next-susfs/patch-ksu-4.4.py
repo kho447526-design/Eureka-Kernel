@@ -489,4 +489,37 @@ if se.exists():
     se.write_text(se_text, encoding="utf-8")
     print("selinux.c 4.4 compat applied")
 
+rules = ksu_dir / "selinux/rules.c"
+if rules.exists():
+    rules.write_text("""#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+
+#include "../ksu_4_4_compat.h"
+#include "sepolicy.h"
+
+/* Linux 4.4 SELinux does not have struct selinux_state / selinux_policy.
+ * Dynamic policy replacement is disabled on this kernel. */
+
+int ksu_apply_sepolicy(void *new_pol, void *old_pol)
+{
+    return -EOPNOTSUPP;
+}
+
+struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
+{
+    return NULL;
+}
+
+void ksu_free_sepolicy(struct selinux_policy *pol)
+{
+}
+
+int ksu_load_sepolicy(void)
+{
+    return 0;
+}
+""", encoding="utf-8")
+    print("selinux/rules.c 4.4 compat applied")
+
 print("KernelSU 4.4 compat patch applied")
