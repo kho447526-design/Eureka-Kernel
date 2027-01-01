@@ -37,6 +37,7 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #include <asm/unistd.h>
 #include <asm/pgtable.h>
 #include <asm/cacheflush.h>
+#include <linux/uio.h>
 
 #ifndef __has_include
 #define __has_include(x) 0
@@ -276,6 +277,35 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
     return file;
 }
 
+/* 4.4 fallback: copy_from_user_nofault / copy_to_user_nofault */
+static inline long ksu_copy_from_user_nofault(void *dst, const void __user *src, size_t size)
+{
+    mm_segment_t old_fs;
+    long ret;
+
+    old_fs = get_fs();
+    set_fs(KERNEL_DS);
+    pagefault_disable();
+    ret = copy_from_user(dst, src, size);
+    pagefault_enable();
+    set_fs(old_fs);
+    return ret;
+}
+
+static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, size_t size)
+{
+    mm_segment_t old_fs;
+    long ret;
+
+    old_fs = get_fs();
+    set_fs(KERNEL_DS);
+    pagefault_disable();
+    ret = copy_to_user(dst, src, size);
+    pagefault_enable();
+    set_fs(old_fs);
+    return ret;
+}
+
 #endif
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
@@ -409,7 +439,6 @@ ap = ksu_dir / "policy/app_profile.c"
 if ap.exists():
     ap_text = ap.read_text(encoding="utf-8")
 
-    # 1. group_info->gid[i] không tồn tại trên 4.4
     ap_text = re.sub(
         r'^\s*group_info->gid\[i\]\s*=\s*kgid;\s*$',
         '        /* 4.4: group_info->gid[] not present */',
@@ -417,7 +446,6 @@ if ap.exists():
     )
     ap_text = ap_text.replace("group_info->gid[i]", "GROUP_AT(group_info, i)")
 
-    # 2. current->seccomp.filter_count không tồn tại trên 4.4
     ap_text = re.sub(
         r'^\s*atomic_set\(&current->seccomp\.filter_count,\s*0\);\s*$',
         '    /* 4.4: seccomp.filter_count not present */',
@@ -436,5 +464,26 @@ if ap.exists():
 
     ap.write_text(ap_text, encoding="utf-8")
     print("app_profile.c 4.4 compat applied")
+
+ki = ksu_dir / "runtime/ksud_integration.c"
+if ki.exists():
+    ki_text = ki.read_text(encoding="utf-8")
+
+    ki_text = ki_text.replace(
+        "copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,",
+        "copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),"
+    )
+
+    ki_text = ki_text.replace(
+        "copy_from_user_nofault(",
+        "ksu_copy_from_user_nofault("
+    )
+    ki_text = ki_text.replace(
+        "copy_to_user_nofault(",
+        "ksu_copy_to_user_nofault("
+    )
+
+    ki.write_text(ki_text, encoding="utf-8")
+    print("ksud_integration.c 4.4 compat applied")
 
 print("KernelSU 4.4 compat patch applied")
