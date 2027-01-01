@@ -415,13 +415,8 @@ int ksu_load_sepolicy(void) { return 0; }
 """,
     "selinux/sepolicy.c": """#include <linux/kernel.h>
 #include <linux/module.h>
-#include <linux/types.h>
 #include "../ksu_4_4_compat.h"
-#include "sepolicy.h"
-int ksu_apply_sepolicy(void *new_pol, void *old_pol) { return -EOPNOTSUPP; }
-int ksu_load_sepolicy(void) { return 0; }
-void ksu_free_sepolicy(struct selinux_policy *pol) { }
-struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol) { return NULL; }
+/* Disabled on Linux 4.4: symbols are defined in rules.c */
 """,
     "supercall/perm.c": """#include <linux/kernel.h>
 #include <linux/module.h>
