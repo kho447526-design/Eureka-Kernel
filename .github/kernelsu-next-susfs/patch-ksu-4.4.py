@@ -34,10 +34,10 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #include <linux/kprobes.h>
 #include <linux/random.h>
 #include <linux/syscalls.h>
+#include <linux/uio.h>
 #include <asm/unistd.h>
 #include <asm/pgtable.h>
 #include <asm/cacheflush.h>
-#include <linux/uio.h>
 
 #ifndef __has_include
 #define __has_include(x) 0
@@ -277,7 +277,6 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
     return file;
 }
 
-/* 4.4 fallback: copy_from_user_nofault / copy_to_user_nofault */
 static inline long ksu_copy_from_user_nofault(void *dst, const void __user *src, size_t size)
 {
     mm_segment_t old_fs;
@@ -473,17 +472,21 @@ if ki.exists():
         "copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,",
         "copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),"
     )
-
-    ki_text = ki_text.replace(
-        "copy_from_user_nofault(",
-        "ksu_copy_from_user_nofault("
-    )
-    ki_text = ki_text.replace(
-        "copy_to_user_nofault(",
-        "ksu_copy_to_user_nofault("
-    )
+    ki_text = ki_text.replace("copy_from_user_nofault(", "ksu_copy_from_user_nofault(")
+    ki_text = ki_text.replace("copy_to_user_nofault(", "ksu_copy_to_user_nofault(")
 
     ki.write_text(ki_text, encoding="utf-8")
     print("ksud_integration.c 4.4 compat applied")
+
+se = ksu_dir / "selinux/selinux.c"
+if se.exists():
+    se_text = se.read_text(encoding="utf-8")
+    se_text = se_text.replace("selinux_state.enforcing = enforce;", "selinux_enforcing = enforce;")
+    se_text = se_text.replace("selinux_state.enforcing = ", "selinux_enforcing = ")
+    se_text = se_text.replace("return selinux_state.enforcing;", "return selinux_enforcing;")
+    if "extern int selinux_enforcing" not in se_text:
+        se_text = "extern int selinux_enforcing;\n" + se_text
+    se.write_text(se_text, encoding="utf-8")
+    print("selinux.c 4.4 compat applied")
 
 print("KernelSU 4.4 compat patch applied")
