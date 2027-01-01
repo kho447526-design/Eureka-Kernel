@@ -76,7 +76,7 @@ jobs:
           llvm-nm --version
           ld.lld --version       
 
-                - name: Integrate KernelSU-Next v3.5.0
+      - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
           KSU_REPO="https://github.com""/KernelSU-Next/KernelSU-Next.git"
