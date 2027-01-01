@@ -75,12 +75,12 @@ jobs:
           clang --version
           llvm-nm --version
           ld.lld --version
-
+      
       - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
-          git clone --depth 1 --branch v3.5.0 \
-            https://github.com KernelSU-Next
+          KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
+          git clone --depth 1 --branch v3.5.0 "$KSU_REPO" KernelSU-Next
           test "$(git -C KernelSU-Next rev-parse HEAD)" = \
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
           test -f KernelSU-Next/kernel/Kconfig
