@@ -79,7 +79,7 @@ jobs:
       - name: Integrate KernelSU-Next v3.5.0
         run: |
           set -euxo pipefail
-          KSU_REPO="https://github.com/KernelSU-Next/KernelSU-Next.git"
+          KSU_REPO="https://github.com""/KernelSU-Next/KernelSU-Next.git"
           git clone --depth 1 --branch v3.5.0 "$KSU_REPO" KernelSU-Next
           test "$(git -C KernelSU-Next rev-parse HEAD)" = \
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
@@ -113,6 +113,7 @@ jobs:
           #include <linux/slab.h>
           #include <linux/cred.h>
           #include <linux/atomic.h>
+          #include <linux/refcount.h>
           #include <linux/seccomp.h>
           #include <asm/unistd.h>
           #include <asm/pgtable.h>
@@ -131,7 +132,7 @@ jobs:
 
           static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
           {
-              if (size != 0 && n > SIZE_MAX / size)
+              if (size != 0 && n > (~(size_t)0) / size)
                   return NULL;
               return ksu_kvmalloc(n * size, flags);
           }
@@ -153,8 +154,6 @@ jobs:
           #define SECCOMP_ARCH_NATIVE_NR 512
           #endif
           #endif
-
-          typedef atomic_t refcount_t;
 
           typedef unsigned int __poll_t;
 
@@ -325,19 +324,60 @@ jobs:
                   fw_text = disable_func(fw_text, fn)
 
               unsupported_ops = r'(iopoll|iterate_shared|mmap_supported_flags|copy_file_range|remap_file_range|fadvise)'
-              fw_text = re.sub(
-                  rf'\bp->ops\.{unsupported_ops}\s*=[^;]+;',
-                  '',
-                  fw_text,
-                  flags=re.DOTALL
-              )
-              fw_text = re.sub(
-                  rf'^\s*\.{unsupported_ops}\s*=.*$',
-                  '',
-                  fw_text,
-                  flags=re.MULTILINE
-              )
+              fw_text = re.sub(rf'\bp->ops\.{unsupported_ops}\s*=[^;]+;', '', fw_text, flags=re.DOTALL)
+              fw_text = re.sub(rf'^\s*\.{unsupported_ops}\s*=.*$', '', fw_text, flags=re.MULTILINE)
               fw.write_text(fw_text, encoding="utf-8")
+
+          pkg = ksu_dir / "manager/pkg_observer.c"
+          if pkg.exists():
+              pkg_text = pkg.read_text(encoding="utf-8")
+              wrapper_code = """
+          static int ksu_handle_event_4_4(struct fsnotify_group *group,
+                                          struct inode *inode,
+                                          struct fsnotify_mark *inode_mark,
+                                          struct fsnotify_mark *vfsmount_mark,
+                                          u32 mask, void *data, int data_type,
+                                          const unsigned char *file_name, u32 cookie)
+          {
+              struct qstr qname = QSTR_INIT(file_name ? (const char *)file_name : "",
+                                            file_name ? strlen((const char *)file_name) : 0);
+              struct inode *dir = (data_type == FSNOTIFY_EVENT_INODE) ? (struct inode *)data : NULL;
+              return ksu_handle_inode_event(inode_mark, mask, dir, inode, file_name ? &qname : NULL, cookie);
+          }
+
+          static void ksu_freeing_mark_4_4(struct fsnotify_mark *mark, struct fsnotify_group *group)
+          {
+              ksu_free_mark(mark);
+          }
+          """
+              pkg_text = re.sub(
+                  r'(static\s+const\s+struct\s+fsnotify_ops\s+\w+\s*=\s*\{)',
+                  wrapper_code + r'\n\1',
+                  pkg_text,
+                  count=1,
+              )
+              pkg_text = re.sub(
+                  r'\.handle_inode_event\s*=\s*ksu_handle_inode_event\s*,',
+                  '.handle_event = ksu_handle_event_4_4,',
+                  pkg_text,
+              )
+              pkg_text = re.sub(
+                  r'\.free_mark\s*=\s*ksu_free_mark\s*,',
+                  '.freeing_mark = ksu_freeing_mark_4_4,',
+                  pkg_text,
+              )
+              pkg_text = re.sub(
+                  r'fsnotify_init_mark\(\s*([^,]+)\s*,\s*[^)]+\s*\)',
+                  r'fsnotify_init_mark(\1, ksu_free_mark)',
+                  pkg_text,
+              )
+              pkg_text = re.sub(
+                  r'fsnotify_add_inode_mark\(\s*([^,]+)\s*,\s*([^,]+)\s*,\s*([^)]+)\s*\)',
+                  r'fsnotify_add_mark(\1, g, \2, NULL, \3)',
+                  pkg_text,
+              )
+              pkg_text = pkg_text.replace("fsnotify_wait_marks_destroyed();", "fsnotify_mark_destroy_list();")
+              pkg.write_text(pkg_text, encoding="utf-8")
           EOF
 
           test -f drivers/Kconfig
@@ -369,6 +409,8 @@ jobs:
           make O=out ARCH=arm64 "$DEFCONFIG"
 
           scripts/config --file out/.config \
+            -e MODULES \
+            -e MODULE_UNLOAD \
             -e KSU \
             -e KPROBES \
             -e HAVE_KPROBES \
@@ -431,7 +473,7 @@ jobs:
             CROSS_COMPILE=aarch64-linux-gnu- \
             CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
             KCFLAGS="-Wno-error" \
-            Image dtbo.img dtb.img 2>&1 | tee build.log
+            Image dtbo.img dtb.img modules_prepare 2>&1 | tee build.log
 
           test -f out/arch/arm64/boot/Image
           test -f out/arch/arm64/boot/dtbo.img
@@ -473,7 +515,7 @@ jobs:
           echo "===== Kernel version ====="
           cat out/include/generated/utsrelease.h || true
           echo "===== Config ====="
-          grep -E '^CONFIG_(KSU|KPROBES|EXT4_FS|KSU_SUSFS|KPM)=' out/.config || true
+          grep -E '^CONFIG_(KSU|KPROBES|EXT4_FS|KSU_SUSFS|KPM|MODULES)=' out/.config || true
           echo "===== Artifacts ====="
           ls -lh Eureka_*.zip || true
 
