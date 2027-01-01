@@ -158,6 +158,10 @@ typedef unsigned int __poll_t;
 #define MODULE_IMPORT_NS(ns)
 #endif
 
+#ifndef static_assert
+#define static_assert(cond, msg) /* 4.4: static_assert not supported */
+#endif
+
 #ifndef untagged_addr
 #define untagged_addr(addr) (addr)
 #endif
@@ -551,7 +555,7 @@ if susfs_main.exists():
     susfs_main.write_text(sm_text, encoding="utf-8")
     print("Patched susfs_main.c for 4.4")
 
-# Vô hiệu hóa susfs/lsm_hook.c (do LSM hook khác hoàn toàn trên 4.4)
+# Vô hiệu hóa susfs/lsm_hook.c
 susfs_lsm = pathlib.Path("KernelSU-Next/kernel/susfs/lsm_hook.c")
 if susfs_lsm.exists():
     susfs_lsm.write_text("""#include <linux/kernel.h>
@@ -560,5 +564,13 @@ if susfs_lsm.exists():
 /* Disabled on Linux 4.4: hlist LSM hooks differ */
 """, encoding="utf-8")
     print("Stubbed susfs/lsm_hook.c")
+
+# Xóa static_assert trong susfs_kstat.c
+sk = pathlib.Path("KernelSU-Next/kernel/susfs/susfs_kstat.c")
+if sk.exists():
+    sk_text = sk.read_text(encoding="utf-8")
+    sk_text = re.sub(r'^\s*static_assert\([^;]+;\s*$', '/* static_assert removed for 4.4 */', sk_text, flags=re.MULTILINE)
+    sk.write_text(sk_text, encoding="utf-8")
+    print("Patched susfs_kstat.c for 4.4")
 
 print("KernelSU 4.4 compat patch applied")
