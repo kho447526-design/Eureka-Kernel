@@ -525,4 +525,18 @@ if ki.exists():
     ki_text = ki_text.replace("copy_to_user_nofault(", "ksu_copy_to_user_nofault(")
     ki.write_text(ki_text, encoding="utf-8")
 
+# Vá arch/arm64/Makefile để build external module không bị lỗi prepare0
+arm64_mk = pathlib.Path("arch/arm64/Makefile")
+if arm64_mk.exists():
+    mk_text = arm64_mk.read_text(encoding="utf-8")
+    if "KBUILD_EXTMOD" not in mk_text:
+        mk_text = re.sub(
+            r'^(prepare:\s*vdso_prepare\s*\nvdso_prepare:\s*prepare0.*)$',
+            r'ifeq ($(KBUILD_EXTMOD),)\n\1\nendif',
+            mk_text,
+            flags=re.MULTILINE
+        )
+        arm64_mk.write_text(mk_text, encoding="utf-8")
+        print("Patched arch/arm64/Makefile for external module build")
+
 print("KernelSU 4.4 compat patch applied")
