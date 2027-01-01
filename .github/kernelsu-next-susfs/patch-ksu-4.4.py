@@ -3,6 +3,7 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
+# 1. Tạo compat header đầy đủ
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -332,6 +333,7 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
+# 2. Tự động vá include cho tất cả file
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -367,6 +369,7 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
+# 3. Vô hiệu hóa hoàn toàn các file gây lỗi + cung cấp stub cho các symbol mà kernelsu_init cần
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -450,6 +453,7 @@ for rel, content in stubs.items():
         p.write_text(content, encoding="utf-8")
         print(f"Stubbed {rel}")
 
+# 4. Chèn toàn bộ các stub còn thiếu trực tiếp vào core/init.c (chắc chắn được biên dịch)
 core_init = ksu_dir / "core/init.c"
 if core_init.exists():
     ci_text = core_init.read_text(encoding="utf-8")
@@ -464,13 +468,13 @@ void *ksu_sulog_get_queue(void) { return NULL; }
 int ksu_compat_sulog(void) { return 0; }
 void ksu_sulog_capture_sucompat(void) {}
 void ksu_sulog_emit_pending(void) {}
-int path_umount(void *path, int flags) { return 0; }
 void ksu_sulog_capture_root_execve(void) {}
 long __arm64_sys_close(const struct pt_regs *regs) { return 0; }
 """
         core_init.write_text(ci_text, encoding="utf-8")
         print("Injected stubs into core/init.c")
 
+# 5. Vá các file khác
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
