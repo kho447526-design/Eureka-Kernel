@@ -411,6 +411,7 @@ void ksu_sulog_emit_pending(void) {}
 #include "../ksu_4_4_compat.h"
 bool is_zygote(const struct cred *cred) { return false; }
 bool is_init(const struct cred *cred) { return false; }
+bool is_adbd(const struct cred *cred) { return false; }
 int getenforce(void) { return 0; }
 int setenforce(int val) { return 0; }
 static int ksu_enforcing = 0;
@@ -481,7 +482,6 @@ void ksu_selinux_hide_handle_post_fs_data(void) {}
 void ksu_selinux_hide_drop_backup_if_unused(void) {}
 void ksu_selinux_hide_handle_second_stage(void) {}
 int handle_sepolicy(void __user *user_data, u64 data_len) { return -EOPNOTSUPP; }
-bool is_adbd(void) { return false; }
 
 /* Mount / namespace */
 long __arm64_sys_close(const struct pt_regs *regs) { return 0; }
