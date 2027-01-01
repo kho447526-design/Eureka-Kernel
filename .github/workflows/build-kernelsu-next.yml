@@ -86,6 +86,8 @@ jobs:
             "11c5ff88ed5da6dde1ffef055335352a37c36ae6"
           test -f KernelSU-Next/kernel/Kconfig
           test -f KernelSU-Next/kernel/Makefile
+          python3 .github/kernelsu-next-susfs/compat-linux-4.4.py \
+            KernelSU-Next/kernel/hook/lsm_hook.c
           test -f drivers/Kconfig
           test -f drivers/Makefile
 
@@ -147,6 +149,19 @@ jobs:
             echo "CONFIG_KPROBES=y not set" >&2
             exit 1
           }
+          scripts/config --file out/.config \
+            --set-str LOCALVERSION "" \
+            -d LOCALVERSION_AUTO
+          make O=out ARCH=arm64 olddefconfig
+          sed -i -E 's/^EXTRAVERSION[[:space:]]*=.*/EXTRAVERSION =/' Makefile
+          export LOCALVERSION="-p6-NguyenKhanhHau-KernelSU-Next-3.5.0"
+          export KERNEL_LOCALVERSION_NO_BRANCH=1
+          expected="4.4.302-p6-NguyenKhanhHau-KernelSU-Next-3.5.0"
+          actual="$(make -s O=out ARCH=arm64 kernelrelease)"
+          test "$actual" = "$expected" || {
+            echo "Expected kernel release $expected, got $actual" >&2
+            exit 1
+          }
 
       - name: Build kernel and SUSFS LKM
         env:
@@ -158,7 +173,7 @@ jobs:
           export CROSS_COMPILE_ARM32=arm-linux-gnueabi-
           export KBUILD_BUILD_USER=Eureka
           export KBUILD_BUILD_HOST=Eureka.org
-          export LOCALVERSION="-Eureka-KernelSU-Next-3.5.0"
+          export LOCALVERSION="-p6-NguyenKhanhHau-KernelSU-Next-3.5.0"
           export KERNEL_LOCALVERSION_NO_BRANCH=1
 
           make -j"$(nproc)" O=out \

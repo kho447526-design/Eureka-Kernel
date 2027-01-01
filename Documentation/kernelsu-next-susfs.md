@@ -15,3 +15,6 @@ Install the kernel ZIP first, then install the SUSFS module ZIP from the
 KernelSU-Next Manager. The workflow pins the upstream v3.5.0 tag to commit
 `11c5ff88ed5da6dde1ffef055335352a37c36ae6`. The older in-tree SUSFS integration
 is disabled for this build to avoid loading both implementations.
+
+The kernel release string is
+`4.4.302-p6-NguyenKhanhHau-KernelSU-Next-3.5.0`.
