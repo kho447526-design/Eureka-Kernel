@@ -3,7 +3,7 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Tạo compat header đầy đủ
+# 1. Tạo compat header
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -333,7 +333,7 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-# 2. Tự động vá include cho tất cả file
+# 2. Tự động vá include cho tất cả file (trừ file đã disable)
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -369,7 +369,7 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Vô hiệu hóa các file gây lỗi (stub rỗng) để build chắc chắn qua
+# 3. Vô hiệu hóa hoàn toàn các file gây lỗi struct
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
@@ -415,7 +415,7 @@ for rel, content in stubs.items():
         p.write_text(content, encoding="utf-8")
         print(f"Disabled {rel}")
 
-# 4. Vá các file quan trọng
+# 4. Vá các file khác
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
