@@ -99,6 +99,7 @@ jobs:
 
           #include <linux/version.h>
           #include <linux/compiler.h>
+          #include <linux/module.h>
           #include <linux/uaccess.h>
           #include <linux/sched.h>
           #include <linux/mm.h>
@@ -107,6 +108,8 @@ jobs:
           #include <linux/cred.h>
           #include <asm/pgtable.h>
           #include <asm/cacheflush.h>
+
+          typedef unsigned int __poll_t;
 
           #ifndef __nocfi
           #define __nocfi
@@ -132,13 +135,11 @@ jobs:
           #define __user
           #endif
 
-          /* Linux 4.4 Paging (khong co p4d) */
           typedef pgd_t p4d_t;
           #define p4d_offset(pgd, addr) (pgd)
           #define p4d_none(p4d) (0)
           #define p4d_bad(p4d) (0)
 
-          /* Linux 4.4 PTE & Cache flush & Kernel memory write */
           #ifndef __pte_to_phys
           #define __pte_to_phys(pte) (pte_pfn(pte) << PAGE_SHIFT)
           #endif
@@ -176,6 +177,59 @@ jobs:
 
               if text != orig:
                   path.write_text(text, encoding="utf-8")
+
+          # Va rieng file_wrapper.c cho struct file_operations cua Linux 4.4
+          fw = ksu_dir / "infra/file_wrapper.c"
+          if fw.exists():
+              fw_text = fw.read_text(encoding="utf-8")
+              # Vo hieu hoa cac ham chi co tren kernel 4.18+ / 5.x
+              for fn in ["ksu_wrapper_iopoll", "ksu_wrapper_iterate_shared",
+                         "ksu_wrapper_copy_file_range", "ksu_wrapper_remap_file_range",
+                         "ksu_wrapper_fadvise"]:
+                  fw_text = re.sub(
+                      rf'(static\s+[\w\s\*]+{fn}\s*\([^)]*\)\s*\{{)',
+                      r'#if 0\n\1',
+                      fw_text
+                  )
+              # Dong #if 0 sau moi ham bi vo hieu hoa bang cach boc theo ten ham trong struct ops
+              fw_text = fw.read_text(encoding="utf-8")
+              def disable_func(src, func_name):
+                  idx = src.find(func_name + "(")
+                  if idx == -1:
+                      return src
+                  line_start = src.rfind("\n", 0, idx) + 1
+                  brace_start = src.find("{", idx)
+                  depth = 0
+                  pos = brace_start
+                  while pos < len(src):
+                      if src[pos] == "{":
+                          depth += 1
+                      elif src[pos] == "}":
+                          depth -= 1
+                          if depth == 0:
+                              return src[:line_start] + "#if 0\n" + src[line_start:pos+1] + "\n#endif\n" + src[pos+1:]
+                      pos += 1
+                  return src
+
+              for fn in ["ksu_wrapper_iopoll", "ksu_wrapper_iterate_shared",
+                         "ksu_wrapper_copy_file_range", "ksu_wrapper_remap_file_range",
+                         "ksu_wrapper_fadvise"]:
+                  fw_text = disable_func(fw_text, fn)
+
+              # Xoa cac dong gan .iopoll, .iterate_shared, .copy_file_range, .remap_file_range, .fadvise trong struct file_operations
+              fw_text = re.sub(
+                  r'^\s*\.(iopoll|iterate_shared|copy_file_range|remap_file_range|fadvise)\s*=.*$',
+                  '',
+                  fw_text,
+                  flags=re.MULTILINE
+              )
+              # Xoa cac dong kiem tra orig->f_op->iopoll / iterate_shared / ... khi khoi tao wrapper
+              fw_text = re.sub(
+                  r'if\s*\(\s*orig->f_op->(iopoll|iterate_shared|copy_file_range|remap_file_range|fadvise)\s*\)\s*\{[^}]*\}',
+                  '',
+                  fw_text
+              )
+              fw.write_text(fw_text, encoding="utf-8")
           EOF
 
           test -f drivers/Kconfig
