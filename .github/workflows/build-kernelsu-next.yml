@@ -235,6 +235,11 @@ jobs:
           #define __flush_icache_range(start, end) flush_icache_range(start, end)
           #endif
 
+          /* Kernel 4.4: fsnotify_wait_marks_destroyed() không tồn tại.
+           * Cung cấp stub rỗng để các cuộc gọi trong pkg_observer.c biên dịch được.
+           * Kernel 4.4 tự dọn dẹp mark khi gỡ module thông qua fsnotify_destroy_mark(). */
+          static inline void fsnotify_wait_marks_destroyed(void) { }
+
           static inline int security_inode_init_security_anon(struct inode *inode,
                                                               const struct qstr *name,
                                                               const struct inode *context_inode)
@@ -332,24 +337,24 @@ jobs:
           if pkg.exists():
               pkg_text = pkg.read_text(encoding="utf-8")
               wrapper_code = """
-          static int ksu_handle_event_4_4(struct fsnotify_group *group,
-                                          struct inode *inode,
-                                          struct fsnotify_mark *inode_mark,
-                                          struct fsnotify_mark *vfsmount_mark,
-                                          u32 mask, void *data, int data_type,
-                                          const unsigned char *file_name, u32 cookie)
-          {
-              struct qstr qname = QSTR_INIT(file_name ? (const char *)file_name : "",
-                                            file_name ? strlen((const char *)file_name) : 0);
-              struct inode *dir = (data_type == FSNOTIFY_EVENT_INODE) ? (struct inode *)data : NULL;
-              return ksu_handle_inode_event(inode_mark, mask, dir, inode, file_name ? &qname : NULL, cookie);
-          }
+static int ksu_handle_event_4_4(struct fsnotify_group *group,
+                                struct inode *inode,
+                                struct fsnotify_mark *inode_mark,
+                                struct fsnotify_mark *vfsmount_mark,
+                                u32 mask, void *data, int data_type,
+                                const unsigned char *file_name, u32 cookie)
+{
+    struct qstr qname = QSTR_INIT(file_name ? (const char *)file_name : "",
+                                  file_name ? strlen((const char *)file_name) : 0);
+    struct inode *dir = (data_type == FSNOTIFY_EVENT_INODE) ? (struct inode *)data : NULL;
+    return ksu_handle_inode_event(inode_mark, mask, dir, inode, file_name ? &qname : NULL, cookie);
+}
 
-          static void ksu_freeing_mark_4_4(struct fsnotify_mark *mark, struct fsnotify_group *group)
-          {
-              ksu_free_mark(mark);
-          }
-          """
+static void ksu_freeing_mark_4_4(struct fsnotify_mark *mark, struct fsnotify_group *group)
+{
+    ksu_free_mark(mark);
+}
+"""
               pkg_text = re.sub(
                   r'(static\s+const\s+struct\s+fsnotify_ops\s+\w+\s*=\s*\{)',
                   wrapper_code + r'\n\1',
@@ -376,7 +381,9 @@ jobs:
                   r'fsnotify_add_mark(\1, g, \2, NULL, \3)',
                   pkg_text,
               )
-              pkg_text = pkg_text.replace("fsnotify_wait_marks_destroyed();", "fsnotify_mark_destroy_list();")
+              # Kernel 4.4: fsnotify_wait_marks_destroyed() không tồn tại.
+              # Stub rỗng đã được khai báo trong ksu_4_4_compat.h nên giữ nguyên cuộc gọi.
+              # Không thay bằng fsnotify_mark_destroy_list() (không tồn tại trên 4.4).
               pkg.write_text(pkg_text, encoding="utf-8")
           EOF
 
