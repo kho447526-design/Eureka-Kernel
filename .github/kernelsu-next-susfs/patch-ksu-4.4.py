@@ -388,6 +388,15 @@ stubs = {
     "feature/adb_root.c": "/* disabled on 4.4 */\n",
     "sulog/event.c": "/* disabled on 4.4 */\n",
     "sulog/ksu.c": "/* disabled on 4.4 */\n",
+    "selinux/selinux.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+#include "../ksu_4_4_compat.h"
+/* Disabled on Linux 4.4: selinux_state does not exist */
+static int ksu_enforcing = 0;
+int ksu_get_enforcing(void) { return ksu_enforcing; }
+void ksu_set_enforcing(int enforce) { ksu_enforcing = enforce; }
+""",
     "selinux/rules.c": """#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
