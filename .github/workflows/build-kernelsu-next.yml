@@ -156,7 +156,6 @@ jobs:
           #define __flush_icache_range(start, end) flush_icache_range(start, end)
           #endif
 
-          /* Linux 4.4 file_wrapper compat */
           static inline int security_inode_init_security_anon(struct inode *inode,
                                                               const struct qstr *name,
                                                               const struct inode *context_inode)
@@ -216,10 +215,10 @@ jobs:
               if text != orig:
                   path.write_text(text, encoding="utf-8")
 
-          # Va triet de file_wrapper.c cho Linux 4.4
           fw = ksu_dir / "infra/file_wrapper.c"
           if fw.exists():
               fw_text = fw.read_text(encoding="utf-8")
+              fw_text = fw_text.replace("return orig->f_op->iopoll(kiocb, spin);", "return -EOPNOTSUPP;")
 
               def disable_func(src, func_name):
                   m = re.search(rf'^[ \t]*static\b[^\n;]*\b{func_name}\s*\(', src, flags=re.MULTILINE)
@@ -268,7 +267,7 @@ jobs:
           grep -q 'source "drivers/kernelsu/Kconfig"' drivers/Kconfig
           grep -q 'obj-$(CONFIG_KSU) += kernelsu/' drivers/Makefile
           echo "KernelSU-Next commit: $(git -C KernelSU-Next rev-parse HEAD)"
-          
+
       - name: Configure kernel
         env:
           TARGET: ${{ matrix.target }}
