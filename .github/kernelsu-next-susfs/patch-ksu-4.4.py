@@ -542,11 +542,11 @@ int ksu_load_sepolicy(void)
     return 0;
 }
 
-void ksu_free_sepolicy(void *pol)
+void ksu_free_sepolicy(struct selinux_policy *pol)
 {
 }
 
-void *ksu_dup_sepolicy(void *pol)
+struct selinux_policy *ksu_dup_sepolicy(struct selinux_policy *old_pol)
 {
     return NULL;
 }
