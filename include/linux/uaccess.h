@@ -132,6 +132,13 @@ extern long strncpy_from_unsafe_user(char *dst, const void __user *unsafe_addr,
 				     long count);
 extern long strnlen_unsafe_user(const void __user *unsafe_addr, long count);
 
+static inline long strncpy_from_user_nofault(char *dst,
+					     const void __user *src,
+					     long count)
+{
+	return strncpy_from_unsafe_user(dst, src, count);
+}
+
 /**
  * probe_kernel_address(): safely attempt to read from a location
  * @addr: address to read from
