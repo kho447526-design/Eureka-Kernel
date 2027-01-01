@@ -3,7 +3,7 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Tạo compat header
+# 1. Tạo compat header đầy đủ
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -333,7 +333,7 @@ static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, s
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-# 2. Tự động vá include cho tất cả file (trừ file đã disable)
+# 2. Tự động vá include cho tất cả file
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -369,14 +369,21 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Vô hiệu hóa hoàn toàn các file gây lỗi struct
+# 3. Vô hiệu hóa hoàn toàn các file gây lỗi (stub rỗng)
 stubs = {
     "infra/file_wrapper.c": """#include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/types.h>
 #include <linux/fs.h>
 #include "../ksu_4_4_compat.h"
-/* Disabled on Linux 4.4: struct file_operations lacks iopoll/iterate_shared/etc */
+/* Disabled on Linux 4.4 */
+""",
+    "manager/pkg_observer.c": """#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+#include <linux/fs.h>
+#include "../ksu_4_4_compat.h"
+/* Disabled on Linux 4.4: fsnotify_ops struct differs completely */
 """,
     "feature/adb_root.c": "/* disabled on 4.4 */\n",
     "sulog/event.c": "/* disabled on 4.4 */\n",
