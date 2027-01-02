@@ -72,6 +72,15 @@ jobs:
             fi
           done
 
+          # Xóa plugin LLVM cũ để tránh lỗi LTO (Producer LLVM 18 vs Reader LLVM 16)
+          sudo rm -f /usr/lib/bfd-plugins/LLVMgold-16.so
+          sudo rm -f /usr/lib/bfd-plugins/LLVMgold-17.so
+          sudo rm -f /usr/lib/bfd-plugins/LLVMgold.so
+          if [ -e /usr/lib/llvm-18/lib/LLVMgold.so ]; then
+            sudo ln -sf /usr/lib/llvm-18/lib/LLVMgold.so /usr/lib/bfd-plugins/LLVMgold.so
+          fi
+          ls -la /usr/lib/bfd-plugins/ || true
+
           clang --version
           llvm-nm --version
           ld.lld --version
