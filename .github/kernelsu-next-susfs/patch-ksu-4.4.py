@@ -301,10 +301,11 @@ EXPORT_SYMBOL(path_umount);
         ns_file.write_text(ns_text, encoding="utf-8")
         print("Added path_umount fallback to fs/namespace.c")
 
-# 6. Vá throne_tracker.c cho kernel 4.4
-tt_file = ksu_dir / "core/throne_tracker.c"
+# 6. Vá manager/throne_tracker.c cho kernel 4.4
+tt_file = ksu_dir / "manager/throne_tracker.c"
 if tt_file.exists():
     tt_text = tt_file.read_text(encoding="utf-8")
+    # Bỏ qua kiểm tra magic signature, chấp nhận mọi package chứa kernelsu
     tt_text = re.sub(
         r'if\s*\(strstr\(dir_name,\s*"kernelsu"\)\s*\)\s*\{',
         'if (1) { /* 4.4: accept any package */',
@@ -317,18 +318,19 @@ if tt_file.exists():
         flags=re.DOTALL
     )
     tt_file.write_text(tt_text, encoding="utf-8")
-    print("Patched core/throne_tracker.c for 4.4")
+    print("Patched manager/throne_tracker.c for 4.4")
 
-# 7. Đảm bảo kernel_read/kernel_write dùng compat wrapper trên kernel 4.4
+# 7. Thay thế các hàm *_compat không tồn tại bằng hàm gốc
 for path in ksu_dir.rglob("*.c"):
     if path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
         continue
     text = path.read_text(encoding="utf-8", errors="ignore")
     orig = text
-    text = text.replace("kernel_read(", "ksu_kernel_read_compat(")
-    text = text.replace("kernel_write(", "ksu_kernel_write_compat(")
+    text = text.replace("ksu_kernel_read_compat(", "kernel_read(")
+    text = text.replace("ksu_kernel_write_compat(", "kernel_write(")
+    text = text.replace("ksu_filp_open_compat(", "filp_open(")
     if text != orig:
         path.write_text(text, encoding="utf-8")
-        print(f"Replaced kernel_read/write with compat in {path}")
+        print(f"Replaced *_compat with original functions in {path}")
 
 print("KernelSU 4.4 compat patch applied (Legacy)")
