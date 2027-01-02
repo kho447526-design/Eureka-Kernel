@@ -91,6 +91,9 @@ jobs:
           test -f KernelSU-Next/kernel/Kconfig
           test -f KernelSU-Next/kernel/Makefile
 
+          # Xóa file compat cũ nếu còn sót từ lần build trước
+          rm -f KernelSU-Next/kernel/ksu_4_4_compat.h
+
           for f in $(find KernelSU-Next/kernel -name "*.c"); do
             python3 .github/kernelsu-next-susfs/compat-linux-4.4.py "$f" || true
           done
