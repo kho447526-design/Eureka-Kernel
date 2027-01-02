@@ -575,4 +575,25 @@ if sk.exists():
 """, encoding="utf-8")
     print("Stubbed susfs/susfs_kstat.c")
 
+# Vô hiệu hóa susfs/sus_map.c (không có regs_set_return_value / struct proc_ops trên 4.4)
+sus_map = pathlib.Path("KernelSU-Next/kernel/susfs/sus_map.c")
+if sus_map.exists():
+    sus_map.write_text("""#include <linux/kernel.h>
+#include <linux/module.h>
+#include "../ksu_4_4_compat.h"
+/* Disabled on Linux 4.4 */
+""", encoding="utf-8")
+    print("Stubbed susfs/sus_map.c")
+
+# Tắt kprobe hook để tránh bootloop trên kernel 4.4
+ksu_c = ksu_dir / "core/ksu.c"
+if ksu_c.exists():
+    ksu_text = ksu_c.read_text(encoding="utf-8")
+    ksu_text = ksu_text.replace("ksu_sucompat_init();", "/* ksu_sucompat_init(); disabled for 4.4 */")
+    ksu_text = ksu_text.replace("ksu_ksud_init();", "/* ksu_ksud_init(); disabled for 4.4 */")
+    ksu_text = ksu_text.replace("ksu_ksud_exit();", "/* ksu_ksud_exit(); disabled for 4.4 */")
+    ksu_text = ksu_text.replace("ksu_sucompat_exit();", "/* ksu_sucompat_exit(); disabled for 4.4 */")
+    ksu_c.write_text(ksu_text, encoding="utf-8")
+    print("Disabled kprobe hooks in ksu.c for 4.4")
+
 print("KernelSU 4.4 compat patch applied")
