@@ -263,7 +263,7 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Thay kvmalloc_array -> kmalloc_array trong tất cả file .c (trừ kernel_compat.c)
+# 3. Thay kvmalloc_array -> kmalloc_array
 for path in ksu_dir.rglob("*.c"):
     if path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
         continue
@@ -301,11 +301,10 @@ EXPORT_SYMBOL(path_umount);
         ns_file.write_text(ns_text, encoding="utf-8")
         print("Added path_umount fallback to fs/namespace.c")
 
-# 6. Vá manager/throne_tracker.c cho kernel 4.4
+# 6. Vá manager/throne_tracker.c
 tt_file = ksu_dir / "manager/throne_tracker.c"
 if tt_file.exists():
     tt_text = tt_file.read_text(encoding="utf-8")
-    # Bỏ qua kiểm tra magic signature, chấp nhận mọi package chứa kernelsu
     tt_text = re.sub(
         r'if\s*\(strstr\(dir_name,\s*"kernelsu"\)\s*\)\s*\{',
         'if (1) { /* 4.4: accept any package */',
@@ -332,5 +331,17 @@ for path in ksu_dir.rglob("*.c"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
         print(f"Replaced *_compat with original functions in {path}")
+
+# 8. Vá policy/allowlist.c: ép kiểu con trỏ cho kernel_write trên 4.4
+al = ksu_dir / "policy/allowlist.c"
+if al.exists():
+    al_text = al.read_text(encoding="utf-8")
+    al_text = re.sub(
+        r'kernel_write\((\w+)\s*,\s*&([^,]+)\s*,',
+        r'kernel_write(\1, (const char *)&\2,',
+        al_text,
+    )
+    al.write_text(al_text, encoding="utf-8")
+    print("Patched policy/allowlist.c for kernel_write")
 
 print("KernelSU 4.4 compat patch applied (Legacy)")
