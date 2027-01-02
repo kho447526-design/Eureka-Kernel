@@ -49,27 +49,44 @@ jobs:
       - name: Set Android SDK path
         run: echo "sdk.dir=$ANDROID_HOME" > KernelSU-Next/local.properties
 
-      - name: Find gradlew
+      - name: List repo structure
         run: |
           set -euxo pipefail
-          find KernelSU-Next -maxdepth 3 -name "gradlew" -ls || true
-          GRADLEW=$(find KernelSU-Next -maxdepth 3 -name "gradlew" | head -n 1)
-          if [ -z "$GRADLEW" ]; then
-            echo "gradlew not found" >&2
-            exit 1
+          ls -la KernelSU-Next || true
+          find KernelSU-Next -maxdepth 3 \( -name "gradlew" -o -name "settings.gradle*" -o -name "build.gradle*" \) -ls || true
+
+      - name: Find gradlew or use system gradle
+        run: |
+          set -euxo pipefail
+          GRADLEW=$(find KernelSU-Next -name "gradlew" | head -n 1)
+          if [ -n "$GRADLEW" ]; then
+            echo "Using gradlew at $GRADLEW"
+            chmod +x "$GRADLEW"
+            echo "GRADLEW=$GRADLEW" >> "$GITHUB_ENV"
+            echo "GRADLE_CMD=$GRADLEW" >> "$GITHUB_ENV"
+          else
+            echo "gradlew not found, falling back to system gradle"
+            which gradle || true
+            gradle --version || true
+            echo "GRADLE_CMD=gradle" >> "$GITHUB_ENV"
+            echo "GRADLEW=" >> "$GITHUB_ENV"
           fi
-          chmod +x "$GRADLEW"
-          echo "GRADLEW=$GRADLEW" >> "$GITHUB_ENV"
 
       - name: Build Manager APK (Debug)
         run: |
-          cd "$(dirname "$GRADLEW")"
-          ./gradlew :manager:assembleDebug --no-daemon
+          set -euxo pipefail
+          if [ -n "$GRADLEW" ]; then
+            cd "$(dirname "$GRADLEW")"
+          else
+            cd KernelSU-Next
+          fi
+          $GRADLE_CMD :manager:assembleDebug --no-daemon || \
+          $GRADLE_CMD assembleDebug --no-daemon
 
       - name: Copy APK to workspace
         run: |
           set -euxo pipefail
-          APK=$(find KernelSU-Next -path "*manager/build/outputs/apk/debug/*.apk" | head -n 1)
+          APK=$(find KernelSU-Next -path "*build/outputs/apk/debug/*.apk" | head -n 1)
           if [ -z "$APK" ]; then
             echo "APK not found" >&2
             find KernelSU-Next -name "*.apk" -ls || true
