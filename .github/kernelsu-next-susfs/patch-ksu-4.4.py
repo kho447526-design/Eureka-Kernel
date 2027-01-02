@@ -223,6 +223,47 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
     return file;
 }
 
+/* 4.4 compat: kernel_read/kernel_write/filp_open wrappers */
+#ifndef ksu_filp_open_compat
+static inline struct file *ksu_filp_open_compat(const char *filename, int open_flag, umode_t mode)
+{
+    struct file *fp;
+    mm_segment_t old_fs = get_fs();
+    set_fs(KERNEL_DS);
+    fp = filp_open(filename, open_flag, mode);
+    set_fs(old_fs);
+    return fp;
+}
+#endif
+
+#ifndef ksu_kernel_read_compat
+static inline ssize_t ksu_kernel_read_compat(struct file *file, void *buf, size_t count, loff_t *pos)
+{
+    mm_segment_t old_fs = get_fs();
+    ssize_t ret;
+    set_fs(KERNEL_DS);
+    ret = kernel_read(file, *pos, buf, count);
+    set_fs(old_fs);
+    if (ret > 0)
+        *pos += ret;
+    return ret;
+}
+#endif
+
+#ifndef ksu_kernel_write_compat
+static inline ssize_t ksu_kernel_write_compat(struct file *file, const void *buf, size_t count, loff_t *pos)
+{
+    mm_segment_t old_fs = get_fs();
+    ssize_t ret;
+    set_fs(KERNEL_DS);
+    ret = kernel_write(file, buf, count, *pos);
+    set_fs(old_fs);
+    if (ret > 0)
+        *pos += ret;
+    return ret;
+}
+#endif
+
 #endif
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
@@ -320,17 +361,18 @@ if tt_file.exists():
     print("Patched manager/throne_tracker.c for 4.4")
 
 # 7. Thay thế các hàm *_compat không tồn tại bằng hàm gốc
+# (nhưng giờ đã có trong compat header nên không cần nữa, giữ để tương thích ngược)
 for path in ksu_dir.rglob("*.c"):
     if path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
         continue
     text = path.read_text(encoding="utf-8", errors="ignore")
     orig = text
-    text = text.replace("ksu_kernel_read_compat(", "kernel_read(")
-    text = text.replace("ksu_kernel_write_compat(", "kernel_write(")
-    text = text.replace("ksu_filp_open_compat(", "filp_open(")
+    text = text.replace("ksu_kernel_read_compat(", "ksu_kernel_read_compat(")
+    text = text.replace("ksu_kernel_write_compat(", "ksu_kernel_write_compat(")
+    text = text.replace("ksu_filp_open_compat(", "ksu_filp_open_compat(")
     if text != orig:
         path.write_text(text, encoding="utf-8")
-        print(f"Replaced *_compat with original functions in {path}")
+        print(f"Kept *_compat calls in {path}")
 
 # 8. Vá policy/allowlist.c: ép kiểu con trỏ cho kernel_write trên 4.4
 al = ksu_dir / "policy/allowlist.c"
