@@ -3,7 +3,7 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Tạo compat header cho kernel 4.4 (không định nghĩa kvmalloc/ksu_kvmalloc vì Legacy đã có sẵn)
+# 1. Compat header cho kernel 4.4 (KHÔNG định nghĩa kvmalloc/ksu_kvmalloc vì Legacy đã có sẵn)
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
