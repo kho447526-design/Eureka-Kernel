@@ -7,6 +7,11 @@ on:
         description: "KernelSU-Next branch"
         required: true
         default: "legacy"
+  push:
+    branches:
+      - R15-Next
+    paths:
+      - '.github/workflows/build-ksu-manager.yml'
 
 permissions:
   contents: read
@@ -21,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KernelSU-Next/KernelSU-Next
-          ref: ${{ inputs.branch }}
+          ref: ${{ inputs.branch || 'legacy' }}
           path: KernelSU-Next
           submodules: recursive
 
@@ -44,18 +49,33 @@ jobs:
       - name: Set Android SDK path
         run: echo "sdk.dir=$ANDROID_HOME" > KernelSU-Next/local.properties
 
-      - name: Make gradlew executable
-        run: chmod +x KernelSU-Next/gradlew
+      - name: Find gradlew
+        run: |
+          set -euxo pipefail
+          find KernelSU-Next -maxdepth 3 -name "gradlew" -ls || true
+          GRADLEW=$(find KernelSU-Next -maxdepth 3 -name "gradlew" | head -n 1)
+          if [ -z "$GRADLEW" ]; then
+            echo "gradlew not found" >&2
+            exit 1
+          fi
+          chmod +x "$GRADLEW"
+          echo "GRADLEW=$GRADLEW" >> "$GITHUB_ENV"
 
       - name: Build Manager APK (Debug)
         run: |
-          cd KernelSU-Next
+          cd "$(dirname "$GRADLEW")"
           ./gradlew :manager:assembleDebug --no-daemon
 
       - name: Copy APK to workspace
         run: |
-          cp KernelSU-Next/manager/build/outputs/apk/debug/*.apk \
-            ./KernelSU-Next-Manager-Legacy-Debug.apk
+          set -euxo pipefail
+          APK=$(find KernelSU-Next -path "*manager/build/outputs/apk/debug/*.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "APK not found" >&2
+            find KernelSU-Next -name "*.apk" -ls || true
+            exit 1
+          fi
+          cp "$APK" ./KernelSU-Next-Manager-Legacy-Debug.apk
 
       - name: Upload Manager APK
         uses: actions/upload-artifact@v4
