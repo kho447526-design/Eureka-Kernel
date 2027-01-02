@@ -1,0 +1,63 @@
+name: Build KernelSU-Next Manager (Legacy, Android 11-17)
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: "KernelSU-Next branch"
+        required: true
+        default: "legacy"
+
+permissions:
+  contents: read
+
+jobs:
+  build-manager:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout KernelSU-Next
+        uses: actions/checkout@v4
+        with:
+          repository: KernelSU-Next/KernelSU-Next
+          ref: ${{ inputs.branch }}
+          path: KernelSU-Next
+          submodules: recursive
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;34.0.0" "platform-tools"
+
+      - name: Set Android SDK path
+        run: echo "sdk.dir=$ANDROID_HOME" > KernelSU-Next/local.properties
+
+      - name: Make gradlew executable
+        run: chmod +x KernelSU-Next/gradlew
+
+      - name: Build Manager APK (Debug)
+        run: |
+          cd KernelSU-Next
+          ./gradlew :manager:assembleDebug --no-daemon
+
+      - name: Copy APK to workspace
+        run: |
+          cp KernelSU-Next/manager/build/outputs/apk/debug/*.apk \
+            ./KernelSU-Next-Manager-Legacy-Debug.apk
+
+      - name: Upload Manager APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: KernelSU-Next-Manager-Legacy-Debug
+          path: KernelSU-Next-Manager-Legacy-Debug.apk
+          if-no-files-found: error
+          retention-days: 30
