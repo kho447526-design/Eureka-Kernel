@@ -91,6 +91,10 @@ jobs:
           test -f KernelSU-Next/kernel/Kconfig
           test -f KernelSU-Next/kernel/Makefile
 
+          for f in $(find KernelSU-Next/kernel -name "*.c"); do
+            python3 .github/kernelsu-next-susfs/compat-linux-4.4.py "$f" || true
+          done
+
           test -f drivers/Kconfig
           test -f drivers/Makefile
           rm -rf drivers/kernelsu
