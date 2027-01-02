@@ -264,4 +264,15 @@ for path in ksu_dir.rglob("*.c"):
         path.write_text(text, encoding="utf-8")
         print(f"Replaced kvmalloc_array in {path}")
 
+# 4. Vá ksud_integration.c: ép kiểu copy_to_iter
+ki = ksu_dir / "runtime/ksud_integration.c"
+if ki.exists():
+    ki_text = ki.read_text(encoding="utf-8")
+    ki_text = ki_text.replace(
+        "copy_to_iter(KERNEL_SU_RC + ksu_rc_pos,",
+        "copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),"
+    )
+    ki.write_text(ki_text, encoding="utf-8")
+    print("Patched runtime/ksud_integration.c")
+
 print("KernelSU 4.4 compat patch applied (Legacy)")
