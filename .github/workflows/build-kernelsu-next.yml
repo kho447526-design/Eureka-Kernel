@@ -1,4 +1,4 @@
-name: Build Eureka kernel with KernelSU-Next v3.5.0 + SUSFS LKM
+name: Build Eureka kernel with KernelSU-Next v3.5.0
 
 on:
   workflow_dispatch:
@@ -163,7 +163,7 @@ jobs:
             exit 1
           }
 
-      - name: Build kernel and SUSFS LKM
+      - name: Build kernel
         env:
           TARGET: ${{ matrix.target }}
         run: |
@@ -190,18 +190,6 @@ jobs:
           test -f out/arch/arm64/boot/dtb.img
           test -f out/vmlinux
 
-          # Build SUSFS LKM đúng chuẩn kbuild (external module)
-          make -C "$GITHUB_WORKSPACE/out" \
-            M="$GITHUB_WORKSPACE/KernelSU-Next/kernel/susfs" \
-            ARCH=arm64 \
-            CC=clang \
-            LLVM=1 LLVM_IAS=1 \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            EXTRA_CFLAGS="-Wno-error" \
-            modules 2>&1 | tee -a build.log
-
-          test -f KernelSU-Next/kernel/susfs/susfs_guard_lkm.ko
-
           cp out/arch/arm64/boot/Image AnyKernel3/Image
           cp out/arch/arm64/boot/dtbo.img AnyKernel3/dtbo.img
           cp out/arch/arm64/boot/dtb.img AnyKernel3/dtb.img
@@ -211,14 +199,6 @@ jobs:
           cd AnyKernel3
           zip -r -q "../Eureka_${TARGET}_Android11-17_KernelSU-Next-3.5.0.zip" .
           cd "$GITHUB_WORKSPACE"
-
-          mkdir -p out/susfs-module
-          cp .github/kernelsu-next-susfs/module.prop out/susfs-module/
-          cp .github/kernelsu-next-susfs/post-fs-data.sh out/susfs-module/
-          cp KernelSU-Next/kernel/susfs/susfs_guard_lkm.ko out/susfs-module/
-          cd out/susfs-module
-          zip -r -q \
-            "$GITHUB_WORKSPACE/Eureka_${TARGET}_SUSFS-LKM_KernelSU-Next-3.5.0.zip" .
 
       - name: Show build summary
         if: always()
@@ -236,14 +216,12 @@ jobs:
           echo "===== BUILD ERRORS ====="
           grep -B 2 -A 10 -i "error:" build.log || tail -n 50 build.log
 
-      - name: Upload kernel and SUSFS artifacts
+      - name: Upload kernel artifacts
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: Eureka-${{ matrix.target }}-KernelSU-Next-3.5.0
-          path: |
-            Eureka_${{ matrix.target }}_Android11-17_KernelSU-Next-3.5.0.zip
-            Eureka_${{ matrix.target }}_SUSFS-LKM_KernelSU-Next-3.5.0.zip
+          path: Eureka_${{ matrix.target }}_Android11-17_KernelSU-Next-3.5.0.zip
           if-no-files-found: error
           retention-days: 30
 
