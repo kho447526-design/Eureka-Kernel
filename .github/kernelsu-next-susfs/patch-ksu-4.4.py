@@ -65,6 +65,15 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
     (sizeof(*(p)) + sizeof((p)->member[0]) * (size_t)(count))
 #endif
 
+#ifndef check_add_overflow
+static inline bool __ksu_check_add_overflow(size_t a, size_t b, size_t *d)
+{
+    *d = a + b;
+    return *d < a;
+}
+#define check_add_overflow(a, b, d) __ksu_check_add_overflow((size_t)(a), (size_t)(b), (size_t *)(d))
+#endif
+
 #ifndef ktime_get_boottime_ts64
 static inline void ktime_get_boottime_ts64(struct timespec64 *ts)
 {
