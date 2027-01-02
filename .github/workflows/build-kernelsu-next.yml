@@ -91,10 +91,12 @@ jobs:
           test -f KernelSU-Next/kernel/Kconfig
           test -f KernelSU-Next/kernel/Makefile
 
-          # Xoa file compat cu neu con sot tu lan build truoc
           rm -f KernelSU-Next/kernel/ksu_4_4_compat.h
 
           python3 .github/kernelsu-next-susfs/patch-ksu-4.4.py
+
+          echo "===== Verify Injected Hooks ====="
+          grep -n -C 4 "ksu_handle_" kernel/reboot.c fs/exec.c fs/open.c fs/stat.c fs/read_write.c
 
           test -f drivers/Kconfig
           test -f drivers/Makefile
