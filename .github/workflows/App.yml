@@ -6,7 +6,7 @@ on:
       branch:
         description: "KernelSU-Next branch"
         required: true
-        default: "legacy"
+        default: "main"
   push:
     branches:
       - R15-Next
@@ -26,7 +26,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: KernelSU-Next/KernelSU-Next
-          ref: ${{ inputs.branch || 'legacy' }}
+          ref: ${{ inputs.branch || 'main' }}
           path: KernelSU-Next
           submodules: recursive
 
