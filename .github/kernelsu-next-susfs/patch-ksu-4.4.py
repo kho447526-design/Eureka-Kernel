@@ -225,9 +225,9 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
 
 #endif
 """
-(ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
+(ksu_dir / "ksu_4_4_compat.h").write_text(compat_header, encoding="utf-8")
 
-# 2. Tự động chèn compat header vào tất cả file .c (trừ kernel_compat.c)
+# 2. Tu dong chen compat header vao tat ca file .c (tru kernel_compat.c)
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -273,7 +273,7 @@ for path in ksu_dir.rglob("*.c"):
         path.write_text(text, encoding="utf-8")
         print(f"Replaced kvmalloc_array in {path}")
 
-# 4. Vá ksud_integration.c: ép kiểu copy_to_iter
+# 4. Va ksud_integration.c: ep kieu copy_to_iter
 ki = ksu_dir / "runtime/ksud_integration.c"
 if ki.exists():
     ki_text = ki.read_text(encoding="utf-8")
@@ -284,7 +284,7 @@ if ki.exists():
     ki.write_text(ki_text, encoding="utf-8")
     print("Patched runtime/ksud_integration.c")
 
-# 5. Đảm bảo path_umount tồn tại
+# 5. Dam bao path_umount ton tai
 ns_file = pathlib.Path("fs/namespace.c")
 if ns_file.exists():
     ns_text = ns_file.read_text(encoding="utf-8")
@@ -301,25 +301,7 @@ EXPORT_SYMBOL(path_umount);
         ns_file.write_text(ns_text, encoding="utf-8")
         print("Added path_umount fallback to fs/namespace.c")
 
-# 6. Vá manager/throne_tracker.c
-tt_file = ksu_dir / "manager/throne_tracker.c"
-if tt_file.exists():
-    tt_text = tt_file.read_text(encoding="utf-8")
-    tt_text = re.sub(
-        r'if\s*\(strstr\(dir_name,\s*"kernelsu"\)\s*\)\s*\{',
-        'if (1) { /* 4.4: accept any package */',
-        tt_text
-    )
-    tt_text = re.sub(
-        r'if\s*\(!ksu_is_valid_manager\([^)]*\)\)\s*\{[^}]*\}',
-        '/* 4.4: skip magic check */',
-        tt_text,
-        flags=re.DOTALL
-    )
-    tt_file.write_text(tt_text, encoding="utf-8")
-    print("Patched manager/throne_tracker.c for 4.4")
-
-# 7. Vá policy/allowlist.c: ép kiểu con trỏ cho kernel_write trên 4.4
+# 6. Va policy/allowlist.c: ep kieu con tro cho kernel_write tren 4.4
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
@@ -331,4 +313,93 @@ if al.exists():
     al.write_text(al_text, encoding="utf-8")
     print("Patched policy/allowlist.c for kernel_write")
 
-print("KernelSU 4.4 compat patch applied (Legacy)")
+# 7. Chen Manual Hooks vao nhan kernel (Bat buoc cho Kernel 4.4 / Non-GKI)
+def patch_hook(filepath, marker, target_pattern, replacement, label):
+    p = pathlib.Path(filepath)
+    if not p.exists():
+        print(f"[SKIP] {filepath} not found")
+        return
+    txt = p.read_text(encoding="utf-8")
+    if marker in txt:
+        print(f"[OK] {label} already patched in {filepath}")
+        return
+    new_txt, count = re.subn(target_pattern, replacement, txt, count=1, flags=re.MULTILINE)
+    if count > 0:
+        p.write_text(new_txt, encoding="utf-8")
+        print(f"[PATCHED] {label} in {filepath}")
+    else:
+        print(f"[WARN] Pattern not found for {label} in {filepath}")
+
+# 7.1. Hook sys_reboot trong kernel/reboot.c
+patch_hook(
+    "kernel/reboot.c",
+    "ksu_handle_sys_reboot",
+    r"(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned\s+int,\s*cmd,\s*void\s+__user\s*\*,\s*arg\)\s*\{)",
+    r"""extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
+\1
+#ifdef CONFIG_KSU
+	ksu_handle_sys_reboot(magic1, magic2, cmd, &arg);
+#endif""",
+    "sys_reboot hook"
+)
+
+# 7.2. Hook do_execveat_common trong fs/exec.c
+patch_hook(
+    "fs/exec.c",
+    "ksu_handle_execveat",
+    r"(static\s+int\s+do_execveat_common\(int\s+fd,\s*struct\s+filename\s*\*filename,\s*struct\s+user_arg_ptr\s+argv,\s*struct\s+user_arg_ptr\s+envp,\s*int\s+flags\)\s*\{)",
+    r"""extern bool ksu_execveat_hook __read_mostly;
+extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
+extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
+\1
+#ifdef CONFIG_KSU
+	if (unlikely(ksu_execveat_hook))
+		ksu_handle_execveat(&fd, &filename, &argv, &envp, &flags);
+	else
+		ksu_handle_execveat_sucompat(&fd, &filename, &argv, &envp, &flags);
+#endif""",
+    "do_execveat_common hook"
+)
+
+# 7.3. Hook faccessat trong fs/open.c
+patch_hook(
+    "fs/open.c",
+    "ksu_handle_faccessat",
+    r"(SYSCALL_DEFINE3\(faccessat,\s*int,\s*dfd,\s*const\s+char\s+__user\s*\*,\s*filename,\s*int,\s*mode\)\s*\{)",
+    r"""extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
+\1
+#ifdef CONFIG_KSU
+	ksu_handle_faccessat(&dfd, &filename, &mode, NULL);
+#endif""",
+    "faccessat hook"
+)
+
+# 7.4. Hook vfs_fstatat trong fs/stat.c
+patch_hook(
+    "fs/stat.c",
+    "ksu_handle_stat",
+    r"(int\s+vfs_fstatat\(int\s+dfd,\s*const\s+char\s+__user\s*\*filename,\s*struct\s+kstat\s*\*stat,\s*int\s+flag\)\s*\{)",
+    r"""extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
+\1
+#ifdef CONFIG_KSU
+	ksu_handle_stat(&dfd, &filename, &flag);
+#endif""",
+    "vfs_fstatat hook"
+)
+
+# 7.5. Hook vfs_read trong fs/read_write.c
+patch_hook(
+    "fs/read_write.c",
+    "ksu_handle_vfs_read",
+    r"(ssize_t\s+vfs_read\(struct\s+file\s*\*file,\s*char\s+__user\s*\*buf,\s*size_t\s+count,\s*loff_t\s*\*pos\)\s*\{)",
+    r"""extern bool ksu_vfs_read_hook __read_mostly;
+extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);
+\1
+#ifdef CONFIG_KSU
+	if (unlikely(ksu_vfs_read_hook))
+		ksu_handle_vfs_read(&file, &buf, &count, &pos);
+#endif""",
+    "vfs_read hook"
+)
+
+print("KernelSU 4.4 compat + Manual Hooks applied successfully!")
