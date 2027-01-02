@@ -4,9 +4,6 @@ import re
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
 # 1. Compat header cho kernel 4.4
-# KHÔNG định nghĩa ksu_kvmalloc / kvmalloc / kvmalloc_array / kvzalloc / kvcalloc
-# KHÔNG định nghĩa ksu_copy_from_user_nofault / ksu_copy_to_user_nofault
-# vì KernelSU-Next Legacy đã có sẵn trong compat/kernel_compat.h
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -256,5 +253,15 @@ for path in ksu_dir.rglob("*"):
 
     if text != orig:
         path.write_text(text, encoding="utf-8")
+
+# 3. Thay kvmalloc_array -> kmalloc_array trong tất cả file .c (trừ kernel_compat.c)
+for path in ksu_dir.rglob("*.c"):
+    if path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
+        continue
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    if "kvmalloc_array(" in text:
+        text = text.replace("kvmalloc_array(", "kmalloc_array(")
+        path.write_text(text, encoding="utf-8")
+        print(f"Replaced kvmalloc_array in {path}")
 
 print("KernelSU 4.4 compat patch applied (Legacy)")
