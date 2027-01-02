@@ -3,7 +3,6 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Compat header cho kernel 4.4
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -50,7 +49,7 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #endif
 
 #ifndef static_assert
-#define static_assert(cond, msg) /* 4.4: static_assert not supported */
+#define static_assert(cond, msg)
 #endif
 
 #ifndef ALIGN_DOWN
@@ -227,7 +226,6 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header, encoding="utf-8")
 
-# 2. Chen compat header vao tat ca file .c
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -263,7 +261,6 @@ for path in ksu_dir.rglob("*"):
     if text != orig:
         path.write_text(text, encoding="utf-8")
 
-# 3. Thay kvmalloc_array -> kmalloc_array
 for path in ksu_dir.rglob("*.c"):
     if path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
         continue
@@ -272,7 +269,6 @@ for path in ksu_dir.rglob("*.c"):
         text = text.replace("kvmalloc_array(", "kmalloc_array(")
         path.write_text(text, encoding="utf-8")
 
-# 4. Va ksud_integration.c
 ki = ksu_dir / "runtime/ksud_integration.c"
 if ki.exists():
     ki_text = ki.read_text(encoding="utf-8")
@@ -282,14 +278,12 @@ if ki.exists():
     )
     ki.write_text(ki_text, encoding="utf-8")
 
-# 5. Dam bao path_umount ton tai
 ns_file = pathlib.Path("fs/namespace.c")
 if ns_file.exists():
     ns_text = ns_file.read_text(encoding="utf-8")
     if "EXPORT_SYMBOL(path_umount);" not in ns_text and "int path_umount(" not in ns_text:
         ns_text += """
 
-/* KernelSU-Next 4.4 fallback */
 int path_umount(struct path *path, int flags)
 {
     return -EOPNOTSUPP;
@@ -298,7 +292,6 @@ EXPORT_SYMBOL(path_umount);
 """
         ns_file.write_text(ns_text, encoding="utf-8")
 
-# 6. Va policy/allowlist.c
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
@@ -309,10 +302,18 @@ if al.exists():
     )
     al.write_text(al_text, encoding="utf-8")
 
-# 7. Don sach cac hook cu cua SukiSU/KSU (neu co) va chen moi Manual Hooks cua KernelSU-Next
-def clean_old_ksu_blocks(txt):
-    # Go bo cac block #ifdef CONFIG_KSU ... #endif cu trong cac file syscall de tranh xung dot/vo hieu hoa
-    txt = re.sub(r'#ifdef\s+CONFIG_KSU(?:_SUSFS)?\s*\n(?:[^\n]*ksu_[^\n]*\n|#else\n|#endif\n|[^\n]*\n){1,15}?#endif\s*\n', '', txt)
+def strip_simple_ksu_ifdefs(txt):
+    pattern = re.compile(
+        r'^[ \t]*#if(?:def)?[ \t]+[^\n]*\bCONFIG_KSU(?:_SUSFS)?\b[^\n]*\n'
+        r'(?:(?![ \t]*#(?:if|endif)\b)[^\n]*\n)*?'
+        r'[ \t]*#endif[^\n]*\n',
+        re.MULTILINE
+    )
+    while True:
+        new_txt, n = pattern.subn('', txt)
+        if n == 0:
+            break
+        txt = new_txt
     return txt
 
 def force_inject_hook(filepath, pattern, replacement, label):
@@ -321,7 +322,8 @@ def force_inject_hook(filepath, pattern, replacement, label):
         print(f"[SKIP] {filepath} not found")
         return
     txt = p.read_text(encoding="utf-8")
-    txt = clean_old_ksu_blocks(txt)
+    txt = strip_simple_ksu_ifdefs(txt)
+    txt = re.sub(r'^extern\s+[^\n]*\bksu_[a-zA-Z0-9_]+\b[^\n]*;\n', '', txt, flags=re.MULTILINE)
     new_txt, count = re.subn(pattern, replacement, txt, count=1, flags=re.MULTILINE)
     if count > 0:
         p.write_text(new_txt, encoding="utf-8")
@@ -330,7 +332,6 @@ def force_inject_hook(filepath, pattern, replacement, label):
         print(f"[ERROR] Failed to inject {label} in {filepath}")
         raise SystemExit(1)
 
-# 7.1. kernel/reboot.c
 force_inject_hook(
     "kernel/reboot.c",
     r"(SYSCALL_DEFINE4\(\s*reboot\s*,[\s\S]*?\)\s*\{)",
@@ -342,10 +343,9 @@ force_inject_hook(
     "sys_reboot hook"
 )
 
-# 7.2. fs/exec.c
 force_inject_hook(
     "fs/exec.c",
-    r"(static\s+int\s+do_execveat_common\s*\([\s\S]*?\)\s*\{)",
+    r"(static\s+int\s+do_execveat_common\s*\([\s\S]*?\)\s*\{[\s\S]*?struct\s+files_struct\s+\*displaced;)",
     r"""extern bool ksu_execveat_hook __read_mostly;
 extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
 extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
@@ -359,7 +359,6 @@ extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
     "do_execveat_common hook"
 )
 
-# 7.3. fs/open.c
 force_inject_hook(
     "fs/open.c",
     r"(SYSCALL_DEFINE3\(\s*faccessat\s*,[\s\S]*?\)\s*\{)",
@@ -371,7 +370,6 @@ force_inject_hook(
     "faccessat hook"
 )
 
-# 7.4. fs/stat.c
 force_inject_hook(
     "fs/stat.c",
     r"(int\s+vfs_fstatat\s*\([\s\S]*?\)\s*\{)",
@@ -383,7 +381,6 @@ force_inject_hook(
     "vfs_fstatat hook"
 )
 
-# 7.5. fs/read_write.c
 force_inject_hook(
     "fs/read_write.c",
     r"(ssize_t\s+vfs_read\s*\([\s\S]*?\)\s*\{)",
