@@ -227,7 +227,7 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header, encoding="utf-8")
 
-# 2. Tu dong chen compat header vao tat ca file .c (tru kernel_compat.c)
+# 2. Chen compat header vao tat ca file .c
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
@@ -271,9 +271,8 @@ for path in ksu_dir.rglob("*.c"):
     if "kvmalloc_array(" in text:
         text = text.replace("kvmalloc_array(", "kmalloc_array(")
         path.write_text(text, encoding="utf-8")
-        print(f"Replaced kvmalloc_array in {path}")
 
-# 4. Va ksud_integration.c: ep kieu copy_to_iter
+# 4. Va ksud_integration.c
 ki = ksu_dir / "runtime/ksud_integration.c"
 if ki.exists():
     ki_text = ki.read_text(encoding="utf-8")
@@ -282,7 +281,6 @@ if ki.exists():
         "copy_to_iter((void *)(KERNEL_SU_RC + ksu_rc_pos),"
     )
     ki.write_text(ki_text, encoding="utf-8")
-    print("Patched runtime/ksud_integration.c")
 
 # 5. Dam bao path_umount ton tai
 ns_file = pathlib.Path("fs/namespace.c")
@@ -299,9 +297,8 @@ int path_umount(struct path *path, int flags)
 EXPORT_SYMBOL(path_umount);
 """
         ns_file.write_text(ns_text, encoding="utf-8")
-        print("Added path_umount fallback to fs/namespace.c")
 
-# 6. Va policy/allowlist.c: ep kieu con tro cho kernel_write tren 4.4
+# 6. Va policy/allowlist.c
 al = ksu_dir / "policy/allowlist.c"
 if al.exists():
     al_text = al.read_text(encoding="utf-8")
@@ -311,30 +308,32 @@ if al.exists():
         al_text,
     )
     al.write_text(al_text, encoding="utf-8")
-    print("Patched policy/allowlist.c for kernel_write")
 
-# 7. Chen Manual Hooks vao nhan kernel (Bat buoc cho Kernel 4.4 / Non-GKI)
-def patch_hook(filepath, marker, target_pattern, replacement, label):
+# 7. Don sach cac hook cu cua SukiSU/KSU (neu co) va chen moi Manual Hooks cua KernelSU-Next
+def clean_old_ksu_blocks(txt):
+    # Go bo cac block #ifdef CONFIG_KSU ... #endif cu trong cac file syscall de tranh xung dot/vo hieu hoa
+    txt = re.sub(r'#ifdef\s+CONFIG_KSU(?:_SUSFS)?\s*\n(?:[^\n]*ksu_[^\n]*\n|#else\n|#endif\n|[^\n]*\n){1,15}?#endif\s*\n', '', txt)
+    return txt
+
+def force_inject_hook(filepath, pattern, replacement, label):
     p = pathlib.Path(filepath)
     if not p.exists():
         print(f"[SKIP] {filepath} not found")
         return
     txt = p.read_text(encoding="utf-8")
-    if marker in txt:
-        print(f"[OK] {label} already patched in {filepath}")
-        return
-    new_txt, count = re.subn(target_pattern, replacement, txt, count=1, flags=re.MULTILINE)
+    txt = clean_old_ksu_blocks(txt)
+    new_txt, count = re.subn(pattern, replacement, txt, count=1, flags=re.MULTILINE)
     if count > 0:
         p.write_text(new_txt, encoding="utf-8")
-        print(f"[PATCHED] {label} in {filepath}")
+        print(f"[INJECTED] {label} in {filepath}")
     else:
-        print(f"[WARN] Pattern not found for {label} in {filepath}")
+        print(f"[ERROR] Failed to inject {label} in {filepath}")
+        raise SystemExit(1)
 
-# 7.1. Hook sys_reboot trong kernel/reboot.c
-patch_hook(
+# 7.1. kernel/reboot.c
+force_inject_hook(
     "kernel/reboot.c",
-    "ksu_handle_sys_reboot",
-    r"(SYSCALL_DEFINE4\(reboot,\s*int,\s*magic1,\s*int,\s*magic2,\s*unsigned\s+int,\s*cmd,\s*void\s+__user\s*\*,\s*arg\)\s*\{)",
+    r"(SYSCALL_DEFINE4\(\s*reboot\s*,[\s\S]*?\)\s*\{)",
     r"""extern int ksu_handle_sys_reboot(int magic1, int magic2, unsigned int cmd, void __user **arg);
 \1
 #ifdef CONFIG_KSU
@@ -343,11 +342,10 @@ patch_hook(
     "sys_reboot hook"
 )
 
-# 7.2. Hook do_execveat_common trong fs/exec.c
-patch_hook(
+# 7.2. fs/exec.c
+force_inject_hook(
     "fs/exec.c",
-    "ksu_handle_execveat",
-    r"(static\s+int\s+do_execveat_common\(int\s+fd,\s*struct\s+filename\s*\*filename,\s*struct\s+user_arg_ptr\s+argv,\s*struct\s+user_arg_ptr\s+envp,\s*int\s+flags\)\s*\{)",
+    r"(static\s+int\s+do_execveat_common\s*\([\s\S]*?\)\s*\{)",
     r"""extern bool ksu_execveat_hook __read_mostly;
 extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
 extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
@@ -361,11 +359,10 @@ extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
     "do_execveat_common hook"
 )
 
-# 7.3. Hook faccessat trong fs/open.c
-patch_hook(
+# 7.3. fs/open.c
+force_inject_hook(
     "fs/open.c",
-    "ksu_handle_faccessat",
-    r"(SYSCALL_DEFINE3\(faccessat,\s*int,\s*dfd,\s*const\s+char\s+__user\s*\*,\s*filename,\s*int,\s*mode\)\s*\{)",
+    r"(SYSCALL_DEFINE3\(\s*faccessat\s*,[\s\S]*?\)\s*\{)",
     r"""extern int ksu_handle_faccessat(int *dfd, const char __user **filename_user, int *mode, int *flags);
 \1
 #ifdef CONFIG_KSU
@@ -374,11 +371,10 @@ patch_hook(
     "faccessat hook"
 )
 
-# 7.4. Hook vfs_fstatat trong fs/stat.c
-patch_hook(
+# 7.4. fs/stat.c
+force_inject_hook(
     "fs/stat.c",
-    "ksu_handle_stat",
-    r"(int\s+vfs_fstatat\(int\s+dfd,\s*const\s+char\s+__user\s*\*filename,\s*struct\s+kstat\s*\*stat,\s*int\s+flag\)\s*\{)",
+    r"(int\s+vfs_fstatat\s*\([\s\S]*?\)\s*\{)",
     r"""extern int ksu_handle_stat(int *dfd, const char __user **filename_user, int *flags);
 \1
 #ifdef CONFIG_KSU
@@ -387,11 +383,10 @@ patch_hook(
     "vfs_fstatat hook"
 )
 
-# 7.5. Hook vfs_read trong fs/read_write.c
-patch_hook(
+# 7.5. fs/read_write.c
+force_inject_hook(
     "fs/read_write.c",
-    "ksu_handle_vfs_read",
-    r"(ssize_t\s+vfs_read\(struct\s+file\s*\*file,\s*char\s+__user\s*\*buf,\s*size_t\s+count,\s*loff_t\s*\*pos\)\s*\{)",
+    r"(ssize_t\s+vfs_read\s*\([\s\S]*?\)\s*\{)",
     r"""extern bool ksu_vfs_read_hook __read_mostly;
 extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, size_t *count_ptr, loff_t **pos);
 \1
@@ -402,4 +397,4 @@ extern int ksu_handle_vfs_read(struct file **file_ptr, char __user **buf_ptr, si
     "vfs_read hook"
 )
 
-print("KernelSU 4.4 compat + Manual Hooks applied successfully!")
+print("All KernelSU-Next 4.4 compat + Manual Hooks injected cleanly!")
