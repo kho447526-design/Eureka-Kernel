@@ -284,4 +284,21 @@ if ki.exists():
     ki.write_text(ki_text, encoding="utf-8")
     print("Patched runtime/ksud_integration.c")
 
+# 5. Đảm bảo path_umount tồn tại (nếu patch của Legacy chưa thêm)
+ns_file = pathlib.Path("fs/namespace.c")
+if ns_file.exists():
+    ns_text = ns_file.read_text(encoding="utf-8")
+    if "EXPORT_SYMBOL(path_umount);" not in ns_text and "int path_umount(" not in ns_text:
+        ns_text += """
+
+/* KernelSU-Next 4.4 fallback */
+int path_umount(struct path *path, int flags)
+{
+    return -EOPNOTSUPP;
+}
+EXPORT_SYMBOL(path_umount);
+"""
+        ns_file.write_text(ns_text, encoding="utf-8")
+        print("Added path_umount fallback to fs/namespace.c")
+
 print("KernelSU 4.4 compat patch applied (Legacy)")
