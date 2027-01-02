@@ -63,6 +63,11 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define ALIGN(x, a) (((x) + ((typeof(x))(a) - 1)) & ~((typeof(x))(a) - 1))
 #endif
 
+#ifndef struct_size
+#define struct_size(p, member, count) \
+    (sizeof(*(p)) + sizeof((p)->member[0]) * (size_t)(count))
+#endif
+
 #ifndef ktime_get_boottime_ts64
 static inline void ktime_get_boottime_ts64(struct timespec64 *ts)
 {
