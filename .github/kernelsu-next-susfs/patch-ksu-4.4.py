@@ -302,18 +302,16 @@ if al.exists():
     )
     al.write_text(al_text, encoding="utf-8")
 
-def strip_simple_ksu_ifdefs(txt):
-    pattern = re.compile(
-        r'^[ \t]*#if(?:def)?[ \t]+[^\n]*\bCONFIG_KSU(?:_SUSFS)?\b[^\n]*\n'
-        r'(?:(?![ \t]*#(?:if|endif)\b)[^\n]*\n)*?'
-        r'[ \t]*#endif[^\n]*\n',
-        re.MULTILINE
+# 7. Vo hieu hoa an toan cac khoi #ifdef CONFIG_KSU... cu bang #if 0 (khong bao gio lam lech #endif)
+def disable_old_ksu_ifdefs(txt):
+    # Bien moi #ifdef CONFIG_KSU... / #if defined(CONFIG_KSU...) thanh #if 0
+    # Giu nguyen cau truc #else / #endif cua file goc nen khong bao gio bi loi "#endif without #if"
+    txt = re.sub(
+        r'^([ \t]*)#if(?:def)?[ \t]+[^\n]*\bCONFIG_KSU(?:_SUSFS)?\b[^\n]*$',
+        r'\1#if 0 /* disabled old KSU/SUSFS hook */',
+        txt,
+        flags=re.MULTILINE
     )
-    while True:
-        new_txt, n = pattern.subn('', txt)
-        if n == 0:
-            break
-        txt = new_txt
     return txt
 
 def force_inject_hook(filepath, pattern, replacement, label):
@@ -322,8 +320,7 @@ def force_inject_hook(filepath, pattern, replacement, label):
         print(f"[SKIP] {filepath} not found")
         return
     txt = p.read_text(encoding="utf-8")
-    txt = strip_simple_ksu_ifdefs(txt)
-    txt = re.sub(r'^extern\s+[^\n]*\bksu_[a-zA-Z0-9_]+\b[^\n]*;\n', '', txt, flags=re.MULTILINE)
+    txt = disable_old_ksu_ifdefs(txt)
     new_txt, count = re.subn(pattern, replacement, txt, count=1, flags=re.MULTILINE)
     if count > 0:
         p.write_text(new_txt, encoding="utf-8")
@@ -332,6 +329,7 @@ def force_inject_hook(filepath, pattern, replacement, label):
         print(f"[ERROR] Failed to inject {label} in {filepath}")
         raise SystemExit(1)
 
+# 7.1. kernel/reboot.c
 force_inject_hook(
     "kernel/reboot.c",
     r"(SYSCALL_DEFINE4\(\s*reboot\s*,[\s\S]*?\)\s*\{)",
@@ -343,9 +341,10 @@ force_inject_hook(
     "sys_reboot hook"
 )
 
+# 7.2. fs/exec.c (chen sau dòng khai báo biến cục bộ cuối cùng 'int retval;' để tránh lỗi C99 mixing declarations)
 force_inject_hook(
     "fs/exec.c",
-    r"(static\s+int\s+do_execveat_common\s*\([\s\S]*?\)\s*\{[\s\S]*?struct\s+files_struct\s+\*displaced;)",
+    r"(static\s+int\s+do_execveat_common\s*\([\s\S]*?\)\s*\{[\s\S]*?int\s+retval;)",
     r"""extern bool ksu_execveat_hook __read_mostly;
 extern int ksu_handle_execveat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
 extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr, void *argv, void *envp, int *flags);
@@ -359,6 +358,7 @@ extern int ksu_handle_execveat_sucompat(int *fd, struct filename **filename_ptr,
     "do_execveat_common hook"
 )
 
+# 7.3. fs/open.c
 force_inject_hook(
     "fs/open.c",
     r"(SYSCALL_DEFINE3\(\s*faccessat\s*,[\s\S]*?\)\s*\{)",
@@ -370,6 +370,7 @@ force_inject_hook(
     "faccessat hook"
 )
 
+# 7.4. fs/stat.c
 force_inject_hook(
     "fs/stat.c",
     r"(int\s+vfs_fstatat\s*\([\s\S]*?\)\s*\{)",
@@ -381,6 +382,7 @@ force_inject_hook(
     "vfs_fstatat hook"
 )
 
+# 7.5. fs/read_write.c
 force_inject_hook(
     "fs/read_write.c",
     r"(ssize_t\s+vfs_read\s*\([\s\S]*?\)\s*\{)",
