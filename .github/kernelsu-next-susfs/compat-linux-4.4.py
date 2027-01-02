@@ -1,5 +1,4 @@
 import pathlib
-import re
 import sys
 
 if len(sys.argv) < 2:
@@ -11,47 +10,85 @@ if not p.exists():
     print(f"File not found: {p}")
     sys.exit(1)
 
-text = p.read_text(encoding="utf-8")
+compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
+#define __KSU_LINUX_4_4_COMPAT_H
 
-# 1. Include compat header
+#include <linux/version.h>
+#include <linux/compiler.h>
+#include <linux/kernel.h>
+#include <linux/module.h>
+#include <linux/types.h>
+#include <linux/stddef.h>
+#include <linux/err.h>
+#include <linux/uaccess.h>
+#include <linux/sched.h>
+#include <linux/mm.h>
+#include <linux/vmalloc.h>
+#include <linux/fs.h>
+#include <linux/file.h>
+#include <linux/mount.h>
+#include <linux/dcache.h>
+#include <linux/path.h>
+#include <linux/poll.h>
+#include <linux/slab.h>
+#include <linux/cred.h>
+#include <linux/atomic.h>
+#include <linux/refcount.h>
+#include <linux/seccomp.h>
+#include <linux/workqueue.h>
+#include <linux/sysfs.h>
+#include <linux/rcupdate.h>
+#include <linux/kprobes.h>
+#include <linux/random.h>
+#include <linux/syscalls.h>
+#include <linux/uio.h>
+#include <linux/timekeeping.h>
+#include <asm/unistd.h>
+#include <asm/pgtable.h>
+#include <asm/cacheflush.h>
+
+#ifndef kvmalloc
+static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
+{
+    void *ret;
+    if (size <= PAGE_SIZE)
+        return kmalloc(size, flags);
+    ret = kmalloc(size, flags | __GFP_NOWARN | __GFP_NORETRY);
+    if (!ret)
+        ret = __vmalloc(size, flags, PAGE_KERNEL);
+    return ret;
+}
+#define kvmalloc(size, flags) ksu_kvmalloc(size, flags)
+#endif
+
+#ifndef kvmalloc_array
+static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
+{
+    if (size != 0 && n > (~(size_t)0) / size)
+        return NULL;
+    return ksu_kvmalloc(n * size, flags);
+}
+#define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
+#endif
+
+#ifndef kvzalloc
+#define kvzalloc(size, flags) ksu_kvmalloc(size, (flags) | __GFP_ZERO)
+#endif
+
+#endif
+"""
+
+ksu_dir = pathlib.Path("KernelSU-Next/kernel")
+(ksu_dir / "ksu_4_4_compat.h").write_text(compat_header, encoding="utf-8")
+
+text = p.read_text(encoding="utf-8")
 if '#include "../ksu_4_4_compat.h"' not in text and \
    '#include "ksu_4_4_compat.h"' not in text:
     text = '#include "../ksu_4_4_compat.h"\n' + text
 
-# 2. API renames
 text = text.replace("in_compat_syscall()", "is_compat_task()")
 text = text.replace("get_fs_pwd(current->fs, &pwd)",
                     "path_get(&current->fs->pwd); pwd = current->fs->pwd")
-
-# 3. Chuyển hlist -> list cho LSM hooks (kernel 4.4 dùng list_head)
-text = re.sub(r'\bhlist_for_each_entry_safe\s*\(', 'list_for_each_entry_safe(', text)
-text = re.sub(r'\bhlist_for_each_entry\s*\(', 'list_for_each_entry(', text)
-text = re.sub(r'\bhlist_entry\s*\(', 'list_entry(', text)
-text = re.sub(r'\bhead->first\b', 'head->next', text)
-
-# 4. Xóa dòng gán .prev / .pprev tay (list_add_tail tự nối danh sách)
-text = re.sub(r'^\s*hook->list(?:\.list)?\.(?:prev|pprev)\s*=\s*[^;]+;\s*$',
-              '/* 4.4: list_add_tail handles prev/next */', text, flags=re.MULTILINE)
-text = re.sub(r'^\s*hook->prev\s*=\s*[^;]+;\s*$',
-              '/* 4.4: list_add_tail handles prev/next */', text, flags=re.MULTILINE)
-text = re.sub(r'^\s*hook->pprev\s*=\s*[^;]+;\s*$',
-              '/* 4.4: list_add_tail handles prev/next */', text, flags=re.MULTILINE)
-
-# 5. Xóa dòng gán .lsm (không có trên kernel 4.4)
-text = re.sub(r'^\s*(?:hook|entry)->list\.lsm\s*=\s*[^;]+;\s*$',
-              '/* 4.4: no .lsm field */', text, flags=re.MULTILINE)
-text = re.sub(r'^\s*(?:hook|entry)->lsm\s*=\s*[^;]+;\s*$',
-              '/* 4.4: no .lsm field */', text, flags=re.MULTILINE)
-
-# 6. hlist_head -> list_head
-text = text.replace("HLIST_HEAD(", "LIST_HEAD(")
-text = text.replace("struct hlist_head", "struct list_head")
-
-# 7. hlist add/del -> list add/del
-text = text.replace("hlist_add_head_rcu", "list_add_tail_rcu")
-text = text.replace("hlist_add_head", "list_add_tail")
-text = text.replace("hlist_del_rcu", "list_del_rcu")
-text = text.replace("hlist_del", "list_del")
 
 p.write_text(text, encoding="utf-8")
 print(f"KernelSU 4.4 compat patch applied to {p}")
