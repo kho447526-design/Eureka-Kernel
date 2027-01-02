@@ -3,7 +3,7 @@ import re
 
 ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
-# 1. Tạo compat header cho kernel 4.4
+# 1. Tạo compat header cho kernel 4.4 (không định nghĩa kvmalloc/ksu_kvmalloc vì Legacy đã có sẵn)
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
 
@@ -40,42 +40,6 @@ compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #include <asm/unistd.h>
 #include <asm/pgtable.h>
 #include <asm/cacheflush.h>
-
-#ifndef kvmalloc
-static inline void *ksu_kvmalloc(size_t size, gfp_t flags)
-{
-    void *ret;
-    if (size <= PAGE_SIZE)
-        return kmalloc(size, flags);
-    ret = kmalloc(size, flags | __GFP_NOWARN | __GFP_NORETRY);
-    if (!ret)
-        ret = __vmalloc(size, flags, PAGE_KERNEL);
-    return ret;
-}
-#define kvmalloc(size, flags) ksu_kvmalloc(size, flags)
-#endif
-
-#ifndef kvmalloc_array
-static inline void *ksu_kvmalloc_array(size_t n, size_t size, gfp_t flags)
-{
-    if (size != 0 && n > (~(size_t)0) / size)
-        return NULL;
-    return ksu_kvmalloc(n * size, flags);
-}
-#define kvmalloc_array(n, size, flags) ksu_kvmalloc_array(n, size, flags)
-#endif
-
-#ifndef kvzalloc
-#define kvzalloc(size, flags) ksu_kvmalloc(size, (flags) | __GFP_ZERO)
-#endif
-
-#ifndef kvcalloc
-static inline void *ksu_kvcalloc(size_t n, size_t size, gfp_t flags)
-{
-    return ksu_kvmalloc_array(n, size, (flags) | __GFP_ZERO);
-}
-#define kvcalloc(n, size, flags) ksu_kvcalloc(n, size, flags)
-#endif
 
 #ifndef fallthrough
 #define fallthrough __attribute__((__fallthrough__))
