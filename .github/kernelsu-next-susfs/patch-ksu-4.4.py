@@ -284,7 +284,7 @@ if ki.exists():
     ki.write_text(ki_text, encoding="utf-8")
     print("Patched runtime/ksud_integration.c")
 
-# 5. Đảm bảo path_umount tồn tại (nếu patch của Legacy chưa thêm)
+# 5. Đảm bảo path_umount tồn tại
 ns_file = pathlib.Path("fs/namespace.c")
 if ns_file.exists():
     ns_text = ns_file.read_text(encoding="utf-8")
@@ -301,18 +301,15 @@ EXPORT_SYMBOL(path_umount);
         ns_file.write_text(ns_text, encoding="utf-8")
         print("Added path_umount fallback to fs/namespace.c")
 
-# 6. Tắt kiểm tra /data/app trong throne_tracker (nguyên nhân không nhận Manager trên Android 13/14 + kernel 4.4)
+# 6. Vá throne_tracker.c cho kernel 4.4
 tt_file = ksu_dir / "core/throne_tracker.c"
 if tt_file.exists():
     tt_text = tt_file.read_text(encoding="utf-8")
-    # Thay thế toàn bộ logic quét /data/app bằng hàm rỗng
-    # (hoặc đơn giản là chấp nhận mọi package có tên chứa kernelsu)
     tt_text = re.sub(
         r'if\s*\(strstr\(dir_name,\s*"kernelsu"\)\s*\)\s*\{',
         'if (1) { /* 4.4: accept any package */',
         tt_text
     )
-    # Gỡ bỏ kiểm tra magic signature
     tt_text = re.sub(
         r'if\s*\(!ksu_is_valid_manager\([^)]*\)\)\s*\{[^}]*\}',
         '/* 4.4: skip magic check */',
@@ -321,5 +318,17 @@ if tt_file.exists():
     )
     tt_file.write_text(tt_text, encoding="utf-8")
     print("Patched core/throne_tracker.c for 4.4")
+
+# 7. Đảm bảo kernel_read/kernel_write dùng compat wrapper trên kernel 4.4
+for path in ksu_dir.rglob("*.c"):
+    if path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
+        continue
+    text = path.read_text(encoding="utf-8", errors="ignore")
+    orig = text
+    text = text.replace("kernel_read(", "ksu_kernel_read_compat(")
+    text = text.replace("kernel_write(", "ksu_kernel_write_compat(")
+    if text != orig:
+        path.write_text(text, encoding="utf-8")
+        print(f"Replaced kernel_read/write with compat in {path}")
 
 print("KernelSU 4.4 compat patch applied (Legacy)")
