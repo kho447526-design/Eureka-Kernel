@@ -91,7 +91,7 @@ jobs:
           test -f KernelSU-Next/kernel/Kconfig
           test -f KernelSU-Next/kernel/Makefile
 
-          # Xóa file compat cũ nếu còn sót từ lần build trước
+          # Xoa file compat cu neu con sot tu lan build truoc
           rm -f KernelSU-Next/kernel/ksu_4_4_compat.h
 
           python3 .github/kernelsu-next-susfs/patch-ksu-4.4.py
@@ -128,8 +128,8 @@ jobs:
             -e MODULES \
             -e MODULE_UNLOAD \
             -e KSU \
-            -e KPROBES \
-            -e HAVE_KPROBES \
+            -d KPROBES \
+            -d HAVE_KPROBES \
             -e EXT4_FS \
             -e KALLSYMS \
             -e KALLSYMS_ALL \
@@ -152,7 +152,6 @@ jobs:
           make O=out ARCH=arm64 olddefconfig
 
           grep -q '^CONFIG_KSU=y$' out/.config || { echo "CONFIG_KSU=y not set" >&2; exit 1; }
-          grep -q '^CONFIG_KPROBES=y$' out/.config || { echo "CONFIG_KPROBES=y not set" >&2; exit 1; }
 
           scripts/config --file out/.config \
             --set-str LOCALVERSION "" \
