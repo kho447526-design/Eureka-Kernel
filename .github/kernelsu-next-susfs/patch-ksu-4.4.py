@@ -5,6 +5,7 @@ ksu_dir = pathlib.Path("KernelSU-Next/kernel")
 
 # 1. Compat header cho kernel 4.4
 # KHÔNG định nghĩa ksu_kvmalloc / kvmalloc / kvmalloc_array / kvzalloc / kvcalloc
+# KHÔNG định nghĩa ksu_copy_from_user_nofault / ksu_copy_to_user_nofault
 # vì KernelSU-Next Legacy đã có sẵn trong compat/kernel_compat.h
 compat_header = r"""#ifndef __KSU_LINUX_4_4_COMPAT_H
 #define __KSU_LINUX_4_4_COMPAT_H
@@ -211,44 +212,16 @@ static inline struct file *alloc_file_pseudo(struct inode *inode,
     return file;
 }
 
-static inline long ksu_copy_from_user_nofault(void *dst, const void __user *src, size_t size)
-{
-    mm_segment_t old_fs;
-    long ret;
-
-    old_fs = get_fs();
-    set_fs(KERNEL_DS);
-    pagefault_disable();
-    ret = copy_from_user(dst, src, size);
-    pagefault_enable();
-    set_fs(old_fs);
-    return ret;
-}
-
-static inline long ksu_copy_to_user_nofault(void __user *dst, const void *src, size_t size)
-{
-    mm_segment_t old_fs;
-    long ret;
-
-    old_fs = get_fs();
-    set_fs(KERNEL_DS);
-    pagefault_disable();
-    ret = copy_to_user(dst, src, size);
-    pagefault_enable();
-    set_fs(old_fs);
-    return ret;
-}
-
 #endif
 """
 (ksu_dir / "ksu_4_4_compat.h").write_text(compat_header)
 
-# 2. Tự động chèn compat header vào tất cả file .c và thay API
+# 2. Tự động chèn compat header vào tất cả file .c (trừ kernel_compat.c)
 sched_re = re.compile(r'#include\s+<linux/sched/[a-zA-Z0-9_]+\.h>')
 insert_re = re.compile(r'(#include\s+<linux/(?:module|kernel|version)\.h>\s*\n)')
 
 for path in ksu_dir.rglob("*"):
-    if path.suffix != ".c" or path.name == "ksu_4_4_compat.h":
+    if path.suffix != ".c" or path.name in ("ksu_4_4_compat.h", "kernel_compat.c"):
         continue
     text = path.read_text(encoding="utf-8", errors="ignore")
     orig = text
